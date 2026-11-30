@@ -178,6 +178,7 @@ class HtmlReporterTests(unittest.TestCase):
         parity_section = report.split('id="parity-tab"')[1]
         self.assertIn("MATH108X &rarr; MATH108X-PT", parity_section)
         self.assertNotIn("(Test Designer)", parity_section)
+        self.assertNotIn("View in Detailed Changes", parity_section)
         self.assertIn("MATH108X-PG-002", parity_section)
         self.assertIn("Excel Tips", parity_section)
         self.assertIn("TranslationID", parity_section)
@@ -234,9 +235,12 @@ class HtmlReporterTests(unittest.TestCase):
             "highlights_omitted": 0,
             "page_rows": [
                 {
+                    "category": "page",
                     "translation_id": "TEST456-PG-005",
                     "en_title": "Teaching Notes",
                     "pt_title": "Notas de Ensino",
+                    "en_url": "https://byupw.instructure.com/courses/381/pages/teaching-notes",
+                    "pt_url": "https://byupw.instructure.com/courses/60204/pages/teaching-notes",
                     "status": "drift",
                     "detail": "1 localization discrepancy found.",
                     "ai_checked": True,
@@ -247,7 +251,14 @@ class HtmlReporterTests(unittest.TestCase):
                             "portuguese": "[N/A]",
                             "discrepancy_type": "Missing",
                             "description": "The 2026 Block 6 section is absent in PT.",
-                        }
+                        },
+                        {
+                            "location": "Header 3",
+                            "english": "2026 Block 5",
+                            "portuguese": "[N/A]",
+                            "discrepancy_type": "Missing",
+                            "description": "The 2026 Block 5 section is absent in PT.",
+                        },
                     ],
                 },
                 {
@@ -263,14 +274,24 @@ class HtmlReporterTests(unittest.TestCase):
         }
         report = generate_html_report("2026-11-30", [course])
         parity_section = report.split('id="parity-tab"')[1]
-        self.assertIn("Gemini QA", parity_section)
-        self.assertIn("Location / Element", parity_section)
+        self.assertNotIn("Gemini QA", parity_section)
+        self.assertNotIn("parity-mode-badge", parity_section)
+        self.assertNotIn('<details class="parity-page-qa-item" open>', parity_section)
+        self.assertIn('<details class="parity-page-qa-item">', parity_section)
+        self.assertIn("<th>Location</th>", parity_section)
+        self.assertIn("https://byupw.instructure.com/courses/381/pages/teaching-notes", parity_section)
+        self.assertIn("https://byupw.instructure.com/courses/60204/pages/teaching-notes", parity_section)
+        self.assertIn("class='parity-location-merged' rowspan='2'", parity_section)
+        self.assertIn("<span class='parity-lang-tag'>EN</span>", parity_section)
+        self.assertIn("<span class='parity-lang-tag parity-lang-pt'>PT</span>", parity_section)
         self.assertIn("English (Canon)", parity_section)
         self.assertIn("Portuguese (Translated)", parity_section)
         self.assertIn("Discrepancy Type", parity_section)
         self.assertIn("2026 Block 6", parity_section)
         self.assertIn("parity-disc-missing", parity_section)
         self.assertIn("Comparison complete: The Portuguese translation perfectly matches the English canon.", parity_section)
+        self.assertNotIn("parity-stats-strip", parity_section)
+        self.assertNotIn("class=\"parity-block\"", parity_section)
 
     def test_raw_logs_by_course_sorts_by_impact(self):
         courses = [

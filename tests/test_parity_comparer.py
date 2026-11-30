@@ -256,15 +256,42 @@ class ParityComparerTests(unittest.TestCase):
         from ai_summarizer import html_to_qa_document, _parse_qa_json_response
 
         doc = html_to_qa_document(
-            "<html><body><h2>Intro</h2><p>Read <a href='https://byui.edu'>BYUI</a> "
+            "<html><body><h2>Intro</h2><p>Read <a href='https://byui.edu'>BYUI</a>, "
+            "<a href='https://docs.google.com/document/d/e/abc/pub#h.123'>Rubrics Doc</a>, "
+            "<a href='https://players.brightcove.net/123'>Video</a>, "
             "and <a href='$WIKI_REFERENCE$/pages/g123'>Module</a></p>"
+            "<p>Template Version: 8/16/2024 Updated: 4/24/2026</p>"
+            "<footer>Copyright BYU-Idaho</footer>"
             "<p>TranslationID: TEST-PG-001</p></body></html>",
             title="Intro Page",
         )
         self.assertIn("## Intro", doc)
         self.assertIn("[BYUI](https://byui.edu)", doc)
+        self.assertIn("[Rubrics Doc]([Localized Document Link])", doc)
+        self.assertIn("[Video]([Localized Video Link])", doc)
         self.assertIn("[Canvas Internal Link]", doc)
         self.assertNotIn("TranslationID", doc)
+        self.assertNotIn("Template Version", doc)
+        self.assertNotIn("Copyright BYU-Idaho", doc)
+
+        # Release Notes / Notas de versão must be stripped on Teaching Notes pages
+        tn_en = html_to_qa_document(
+            "<html><body><details><summary>Release Notes</summary><p>2026 Block 6</p></details>"
+            "<h2>Grading</h2><p>Keep this.</p></body></html>",
+            title="Teaching Notes and Outreach",
+        )
+        self.assertNotIn("Release Notes", tn_en)
+        self.assertNotIn("2026 Block 6", tn_en)
+        self.assertIn("Keep this.", tn_en)
+
+        tn_pt = html_to_qa_document(
+            "<html><body><details><summary>Notas de versão</summary><p>Nota extra</p></details>"
+            "<h2>Avaliação</h2><p>Manter isto.</p></body></html>",
+            title="Notas de Ensino",
+        )
+        self.assertNotIn("Notas de versão", tn_pt)
+        self.assertNotIn("Nota extra", tn_pt)
+        self.assertIn("Manter isto.", tn_pt)
 
         parsed_ok = _parse_qa_json_response('{"matches_canon": true, "discrepancies": []}')
         self.assertTrue(parsed_ok["matches_canon"])
@@ -336,6 +363,133 @@ class ParityComparerTests(unittest.TestCase):
             self.assertEqual(report.stats["banks_en"], 0)
             self.assertEqual(report.stats["banks_pt"], 0)
             self.assertEqual(report.stats["actionable_findings"], 0)
+
+    def test_ignores_setup_notes_and_audits_all_translation_id_item_types_with_links(self):
+        audited = []
+
+        def fake_auditor(en_html, pt_html, en_title, pt_title, translation_id, item_kind="page"):
+            audited.append((item_kind, translation_id))
+            return {
+                "ai_checked": True,
+                "matches_canon": True,
+                "summary": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
+                "discrepancies": [],
+                "error": "",
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "wiki_content"))
+            os.makedirs(os.path.join(pt, "wiki_content"))
+            os.makedirs(os.path.join(en, "course_settings"))
+            os.makedirs(os.path.join(pt, "course_settings"))
+            os.makedirs(os.path.join(en, "asg1"))
+            os.makedirs(os.path.join(pt, "asg1"))
+
+            # Setup Notes must be ignored
+            for side in (en, pt):
+                with open(os.path.join(side, "wiki_content", "setup-notes-and-course-settings.html"), "w", encoding="utf-8") as f:
+                    f.write("<html><title>-Setup Notes &amp; Course Settings</title><body><p>TranslationID: T-PG-002</p></body></html>")
+                with open(os.path.join(side, "wiki_content", "rubrics.html"), "w", encoding="utf-8") as f:
+                    f.write("<html><title>Rubrics</title><body><p>TranslationID: T-PG-003</p></body></html>")
+                with open(os.path.join(side, "course_settings", "syllabus.html"), "w", encoding="utf-8") as f:
+                    f.write("<html><title>Syllabus</title><body><p>TranslationID: T-SY-001</p></body></html>")
+                with open(os.path.join(side, "asg1", "assignment_settings.xml"), "w", encoding="utf-8") as f:
+                    f.write("<assignment><title>W01 Apply</title></assignment>")
+                with open(os.path.join(side, "asg1", "w01-apply.html"), "w", encoding="utf-8") as f:
+                    f.write("<html><body><p>Do work</p><p>TranslationID: T-AS-001</p></body></html>")
+                with open(os.path.join(side, "g123.xml"), "w", encoding="utf-8") as f:
+                    f.write("<topic><title>W01 Share</title><text>&lt;p&gt;Hi&lt;/p&gt;&lt;p&gt;TranslationID: T-DI-001&lt;/p&gt;</text></topic>")
+
+            report = compare_snapshots(
+                "GS170",
+                en,
+                "GS170-PT",
+                pt,
+                use_ai=True,
+                ai_auditor=fake_auditor,
+                en_course_url="https://byupw.instructure.com/courses/381",
+                pt_course_url="https://byupw.instructure.com/courses/60204",
+            )
+            self.assertEqual(report.stats["pages_en"], 1)
+            self.assertNotIn(("page", "T-PG-002"), audited)
+            self.assertIn(("page", "T-PG-003"), audited)
+            self.assertIn(("syllabus", "T-SY-001"), audited)
+            self.assertIn(("assignment", "T-AS-001"), audited)
+            self.assertIn(("discussion", "T-DI-001"), audited)
+
+            rows_by_tid = {r["translation_id"]: r for r in report.page_rows}
+            self.assertEqual(rows_by_tid["T-PG-003"]["en_url"], "https://byupw.instructure.com/courses/381/pages/rubrics")
+            self.assertEqual(rows_by_tid["T-PG-003"]["pt_url"], "https://byupw.instructure.com/courses/60204/pages/rubrics")
+            self.assertEqual(rows_by_tid["T-SY-001"]["en_url"], "https://byupw.instructure.com/courses/381/assignments/syllabus")
+
+            # When both snapshots have distinct context.xml course IDs, each uses its own IMSCC course_id
+            with open(os.path.join(en, "course_settings", "context.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<context_info><course_id>442890</course_id>"
+                    "<canvas_domain>byui.instructure.com</canvas_domain></context_info>"
+                )
+            with open(os.path.join(pt, "course_settings", "context.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<context_info><course_id>443258</course_id>"
+                    "<canvas_domain>byui.instructure.com</canvas_domain></context_info>"
+                )
+            report_ctx = compare_snapshots(
+                "GS170",
+                en,
+                "GS170-PT",
+                pt,
+                use_ai=True,
+                ai_auditor=fake_auditor,
+                en_course_url="https://byupw.instructure.com/courses/381",
+                pt_course_url="https://byupw.instructure.com/courses/60204",
+            )
+            ctx_rows = {r["translation_id"]: r for r in report_ctx.page_rows}
+            self.assertEqual(ctx_rows["T-PG-003"]["en_url"], "https://byui.instructure.com/courses/442890/pages/rubrics")
+            self.assertEqual(ctx_rows["T-PG-003"]["pt_url"], "https://byui.instructure.com/courses/443258/pages/rubrics")
+            self.assertEqual(ctx_rows["T-SY-001"]["en_url"], "https://byui.instructure.com/courses/442890/assignments/syllabus")
+            self.assertEqual(ctx_rows["T-SY-001"]["pt_url"], "https://byui.instructure.com/courses/443258/assignments/syllabus")
+
+            # When an offline-translated PT IMSCC still carries the EN context.xml, prefer distinct pt_course_url
+            with open(os.path.join(pt, "course_settings", "context.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<context_info><course_id>442890</course_id>"
+                    "<canvas_domain>byui.instructure.com</canvas_domain></context_info>"
+                )
+            report_copied = compare_snapshots(
+                "GS170",
+                en,
+                "GS170-PT",
+                pt,
+                use_ai=True,
+                ai_auditor=fake_auditor,
+                en_course_url="https://byui.instructure.com/courses/442890",
+                pt_course_url="https://byui.instructure.com/courses/443258",
+            )
+            copied_rows = {r["translation_id"]: r for r in report_copied.page_rows}
+            self.assertEqual(copied_rows["T-PG-003"]["en_url"], "https://byui.instructure.com/courses/442890/pages/rubrics")
+            self.assertEqual(copied_rows["T-PG-003"]["pt_url"], "https://byui.instructure.com/courses/443258/pages/rubrics")
+
+    def test_build_canvas_item_url_appends_edit_for_external_tool_assignments(self):
+        from parity_comparer import build_canvas_item_url
+
+        api_map = {
+            "assignment": {
+                "w07 end of course evaluation": "https://byui.instructure.com/courses/442890/assignments/17845769",
+                "w01 apply": "https://byui.instructure.com/courses/442890/assignments/17845755",
+            }
+        }
+        ext_item = ResourceItem("assignment", "W07 End-of-Course Evaluation", "", is_external_tool=True)
+        std_item = ResourceItem("assignment", "W01 Apply", "", is_external_tool=False)
+        self.assertEqual(
+            build_canvas_item_url("https://byui.instructure.com/courses/442890", ext_item, api_map),
+            "https://byui.instructure.com/courses/442890/assignments/17845769/edit",
+        )
+        self.assertEqual(
+            build_canvas_item_url("https://byui.instructure.com/courses/442890", std_item, api_map),
+            "https://byui.instructure.com/courses/442890/assignments/17845755",
+        )
 
     def test_load_question_banks_ignores_unfiled_questions(self):
         from parity_comparer import load_question_banks

@@ -320,6 +320,8 @@ class ResourceItem:
     structure_key: tuple = field(default_factory=tuple)
     translation_id: str = ""
     structure_metrics: dict = field(default_factory=dict)
+    content_path: str = ""
+    is_external_tool: bool = False
 
 
 @dataclass
@@ -374,6 +376,12 @@ def load_pages(snapshot_dir: str) -> list:
         except OSError:
             content = ""
         title = extract_html_title_from_text(content, slug_from_filename(name))
+        slug = slug_from_filename(name)
+        norm_title = normalize_text(title)
+        if slug == "setup-notes-and-course-settings" or (
+            "setup notes" in norm_title and "course settings" in norm_title
+        ):
+            continue
         tid = extract_translation_id(content)
         metrics = extract_html_structure(content)
         items.append(
@@ -381,10 +389,11 @@ def load_pages(snapshot_dir: str) -> list:
                 kind="page",
                 title=title,
                 path=path,
-                file_id=slug_from_filename(name),
-                structure_key=(slug_from_filename(name),),
+                file_id=slug,
+                structure_key=(slug,),
                 translation_id=tid,
                 structure_metrics=metrics,
+                content_path=path,
             )
         )
     return items
@@ -503,6 +512,7 @@ def load_assignments(snapshot_dir: str) -> list:
             continue
         tid = extract_translation_id(text)
         metrics = {}
+        html_content_path = settings
         # Canvas IMSCC exports store assignment body HTML alongside assignment_settings.xml
         if os.path.isdir(item_dir):
             for child in sorted(os.listdir(item_dir)):
@@ -513,11 +523,15 @@ def load_assignments(snapshot_dir: str) -> list:
                             html_content = h_file.read()
                     except OSError:
                         continue
+                    html_content_path = html_path
                     if not tid:
                         tid = extract_translation_id(html_content)
                     if not metrics:
                         metrics = extract_html_structure(html_content)
                     break
+        is_external_tool = bool(
+            re.search(r"<submission_types>[^<]*external_tool[^<]*</submission_types>", text, re.I)
+        )
         items.append(
             ResourceItem(
                 kind="assignment",
@@ -527,6 +541,8 @@ def load_assignments(snapshot_dir: str) -> list:
                 structure_key=assessment_structure_key(title),
                 translation_id=tid,
                 structure_metrics=metrics,
+                content_path=html_content_path,
+                is_external_tool=is_external_tool,
             )
         )
     return items
@@ -559,6 +575,7 @@ def load_question_banks(snapshot_dir: str) -> list:
         ):
             continue
         tid = extract_translation_id(text)
+        clean_title = TRANSLATION_ID_RE.sub("", title).strip() or title
         qtypes = [
             q.strip()
             for q in re.findall(
@@ -572,15 +589,16 @@ def load_question_banks(snapshot_dir: str) -> list:
         items.append(
             ResourceItem(
                 kind="question_bank",
-                title=title,
+                title=clean_title,
                 path=path,
                 file_id=file_id,
                 item_count=item_count,
                 question_types=qtypes,
                 fingerprint=numeric_fingerprint(text),
                 answer_keys=extract_answer_keys(text),
-                structure_key=bank_structure_key(title),
+                structure_key=bank_structure_key(clean_title),
                 translation_id=tid,
+                content_path=path,
             )
         )
     return items
@@ -896,10 +914,123 @@ def _discrepancy_severity(discrepancy_type: str) -> str:
     return "medium"
 
 
+def extract_course_url_from_snapshot(snapshot_dir: str) -> str:
+    """
+    Extract the authoritative Canvas course URL (https://<domain>/courses/<id>)
+    from course_settings/context.xml inside an extracted IMSCC snapshot.
+    """
+    if not snapshot_dir:
+        return ""
+    context_path = os.path.join(snapshot_dir, "course_settings", "context.xml")
+    if not os.path.isfile(context_path):
+        return ""
+    try:
+        with open(context_path, encoding="utf-8", errors="ignore") as handle:
+            text = handle.read()
+    except OSError:
+        return ""
+    cid_m = re.search(r"<course_id>\s*(\d+)\s*</course_id>", text, re.I)
+    dom_m = re.search(r"<canvas_domain>\s*([^<\s]+)\s*</canvas_domain>", text, re.I)
+    if not cid_m or not dom_m:
+        return ""
+    domain = dom_m.group(1).strip().rstrip("/")
+    if not domain.startswith(("http://", "https://")):
+        domain = f"https://{domain}"
+    return f"{domain}/courses/{cid_m.group(1).strip()}"
+
+
+def _fetch_canvas_item_urls(course_url: str) -> dict:
+    """
+    Fetch exact Canvas html_url mappings for assignments, discussions, and quizzes
+    in a single course when CANVAS_API_KEY is available. Returns {} on any error.
+    """
+    base_url = (course_url or "").strip().rstrip("/")
+    if not base_url.startswith(("http://", "https://")):
+        return {}
+    api_key = os.getenv("CANVAS_API_KEY")
+    if not api_key:
+        return {}
+    match = re.match(r"^(https?://[^/]+)/courses/(\d+)", base_url, re.I)
+    if not match:
+        return {}
+    host, course_id = match.group(1), match.group(2)
+
+    try:
+        import requests
+    except ImportError:
+        return {}
+
+    headers = {"Authorization": f"Bearer {api_key}"}
+    url_map = {"page": {}, "assignment": {}, "discussion": {}, "quiz": {}}
+    endpoints = [
+        ("page", f"{host}/api/v1/courses/{course_id}/pages?per_page=100", "title"),
+        ("assignment", f"{host}/api/v1/courses/{course_id}/assignments?per_page=100", "name"),
+        ("discussion", f"{host}/api/v1/courses/{course_id}/discussion_topics?per_page=100", "title"),
+        ("quiz", f"{host}/api/v1/courses/{course_id}/quizzes?per_page=100", "title"),
+    ]
+    for kind, endpoint, title_field in endpoints:
+        try:
+            resp = requests.get(endpoint, headers=headers, timeout=10)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, list):
+                continue
+            for entry in data:
+                if not isinstance(entry, dict):
+                    continue
+                t = entry.get(title_field) or entry.get("title") or entry.get("name") or ""
+                html_url = entry.get("html_url") or ""
+                if not html_url and kind == "page" and entry.get("url"):
+                    html_url = f"{base_url}/pages/{entry['url']}"
+                if t and html_url:
+                    url_map[kind][normalize_text(t)] = html_url
+        except Exception:
+            continue
+    return url_map
+
+
+def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url_map: Optional[dict] = None) -> str:
+    """Resolve the live Canvas URL for a course item (Page, Syllabus, Assignment, Discussion, Quiz, Question Bank)."""
+    base_url = (course_url or "").strip().rstrip("/")
+    if not base_url.startswith(("http://", "https://")) or item is None:
+        return ""
+
+    kind = (item.kind or "").lower()
+    if kind == "page":
+        if api_url_map:
+            exact = (api_url_map.get("page") or {}).get(normalize_text(item.title))
+            if exact:
+                return exact
+        return f"{base_url}/pages/{item.file_id}" if item.file_id else f"{base_url}/pages"
+    if kind == "syllabus":
+        return f"{base_url}/assignments/syllabus"
+    if kind in {"assignment", "discussion", "quiz"}:
+        if api_url_map:
+            exact = (api_url_map.get(kind) or {}).get(normalize_text(item.title))
+            if exact:
+                if (
+                    kind == "assignment"
+                    and item.is_external_tool
+                    and re.search(r"/assignments/\d+$", exact.rstrip("/"), re.I)
+                ):
+                    return f"{exact.rstrip('/')}/edit"
+                return exact
+        fallback_paths = {
+            "assignment": "assignments",
+            "discussion": "discussion_topics",
+            "quiz": "quizzes",
+        }
+        return f"{base_url}/{fallback_paths[kind]}"
+    if kind == "question_bank":
+        return f"{base_url}/question_banks"
+    return base_url
+
+
 def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> dict:
     """
-    Run Gemini Localization QA across matched (en, pt) HTML page pairs concurrently.
-    Returns a mapping from pair index -> QA result dict.
+    Run Gemini Localization QA across matched (en, pt) Canvas item pairs concurrently.
+    Returns a mapping from id(en) -> QA result dict.
     """
     if not pairs:
         return {}
@@ -907,30 +1038,41 @@ def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> d
         from ai_summarizer import audit_page_localization_parity
         ai_auditor = audit_page_localization_parity
 
-    def _audit_one(idx_pair):
-        idx, (en, pt) = idx_pair
+    def _audit_one(pair):
+        en, pt = pair
         tid = en.translation_id or pt.translation_id
-        en_html = _read_text_file(en.path)
-        pt_html = _read_text_file(pt.path)
-        res = ai_auditor(
-            en_html=en_html,
-            pt_html=pt_html,
-            en_title=en.title,
-            pt_title=pt.title,
-            translation_id=tid,
-        )
-        return idx, res
+        en_content = _read_text_file(en.content_path or en.path)
+        pt_content = _read_text_file(pt.content_path or pt.path)
+        try:
+            res = ai_auditor(
+                en_html=en_content,
+                pt_html=pt_content,
+                en_title=en.title,
+                pt_title=pt.title,
+                translation_id=tid,
+                item_kind=en.kind,
+            )
+        except TypeError:
+            # Backwards compatibility for test mocks without item_kind parameter
+            res = ai_auditor(
+                en_html=en_content,
+                pt_html=pt_content,
+                en_title=en.title,
+                pt_title=pt.title,
+                translation_id=tid,
+            )
+        return id(en), res
 
     results = {}
-    max_workers = min(4, len(pairs))
+    max_workers = min(8, len(pairs))
     if max_workers <= 1:
-        for item in enumerate(pairs):
-            idx, res = _audit_one(item)
-            results[idx] = res
+        for pair in pairs:
+            key, res = _audit_one(pair)
+            results[key] = res
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for idx, res in executor.map(_audit_one, enumerate(pairs)):
-                results[idx] = res
+            for key, res in executor.map(_audit_one, pairs):
+                results[key] = res
     return results
 
 
@@ -941,6 +1083,9 @@ def compare_snapshots(
     pt_snapshot: str,
     use_ai: bool = False,
     ai_auditor: Optional[Callable] = None,
+    en_course_url: str = "",
+    pt_course_url: str = "",
+    resolve_canvas_urls: bool = False,
 ) -> ParityReport:
     findings = []
     page_rows = []
@@ -1004,8 +1149,114 @@ def compare_snapshots(
             )
 
     page_matched, page_missing, page_extra = pair_pages(en_pages, pt_pages)
-    structural_drift_count = 0
+    syl_matched, syl_missing, syl_extra = pair_by_structure(en_syllabus, pt_syllabus)
+    disc_matched, disc_missing, disc_extra = pair_by_structure(en_discussions, pt_discussions)
+    quiz_matched, quiz_missing, quiz_extra = pair_by_structure(en_quizzes, pt_quizzes)
+    asg_matched, asg_missing, asg_extra = pair_by_structure(en_assignments, pt_assignments)
+    bank_matched, bank_missing, bank_extra = pair_question_banks(en_banks, pt_banks)
 
+    en_ctx_url = extract_course_url_from_snapshot(en_snapshot)
+    pt_ctx_url = extract_course_url_from_snapshot(pt_snapshot)
+    resolved_en_course_url = en_ctx_url or en_course_url
+    # If an offline-translated PT IMSCC still carries the EN course's context.xml,
+    # prefer an explicit pt_course_url when it points to a distinct PT course.
+    if pt_ctx_url and pt_ctx_url == en_ctx_url and pt_course_url and pt_course_url.rstrip("/") != en_ctx_url.rstrip("/"):
+        resolved_pt_course_url = pt_course_url
+    else:
+        resolved_pt_course_url = pt_ctx_url or pt_course_url
+
+    en_api_urls = _fetch_canvas_item_urls(resolved_en_course_url) if (resolve_canvas_urls and resolved_en_course_url) else {}
+    pt_api_urls = _fetch_canvas_item_urls(resolved_pt_course_url) if (resolve_canvas_urls and resolved_pt_course_url) else {}
+
+    def _en_url(item: Optional[ResourceItem]) -> str:
+        return build_canvas_item_url(resolved_en_course_url, item, en_api_urls)
+
+    def _pt_url(item: Optional[ResourceItem]) -> str:
+        return build_canvas_item_url(resolved_pt_course_url, item, pt_api_urls)
+
+    # Audit ALL matched Canvas items containing a TranslationID (plus matched pages) with Gemini QA
+    ai_targets = []
+    if use_ai:
+        for en, pt in page_matched:
+            ai_targets.append((en, pt))
+        for grp in (syl_matched, asg_matched, disc_matched, quiz_matched, bank_matched):
+            for en, pt in grp:
+                if en.translation_id or pt.translation_id:
+                    ai_targets.append((en, pt))
+    ai_results_by_en = _run_ai_qa_on_pairs(ai_targets, ai_auditor=ai_auditor) if ai_targets else {}
+
+    structural_drift_count = 0
+    ai_pages_checked = 0
+    ai_discrepancies_total = 0
+
+    def _record_ai_matched_row(category: str, en: ResourceItem, pt: ResourceItem) -> bool:
+        nonlocal ai_pages_checked, ai_discrepancies_total, structural_drift_count
+        qa = ai_results_by_en.get(id(en))
+        if not (qa and qa.get("ai_checked")):
+            return False
+        tid = en.translation_id or pt.translation_id
+        en_m = en.structure_metrics or {}
+        pt_m = pt.structure_metrics or {}
+        ai_pages_checked += 1
+        discrepancies = qa.get("discrepancies") or []
+        if discrepancies:
+            ai_discrepancies_total += len(discrepancies)
+            structural_drift_count += len(discrepancies)
+            for disc in discrepancies:
+                d_type = disc.get("discrepancy_type", "Different Content")
+                loc = disc.get("location", "Content")
+                desc = disc.get("description", "")
+                findings.append(
+                    ParityFinding(
+                        _discrepancy_severity(d_type),
+                        category,
+                        en.title,
+                        pt.title,
+                        f"[{d_type}] {loc}: {desc}",
+                        translation_id=tid,
+                    )
+                )
+            detail_msg = qa.get("summary") or f"{len(discrepancies)} localization discrepancy(ies) found."
+            row_status = "drift"
+        else:
+            detail_msg = qa.get("summary") or (
+                "Comparison complete: The Portuguese translation perfectly matches the English canon."
+            )
+            findings.append(
+                ParityFinding(
+                    "info",
+                    category,
+                    en.title,
+                    pt.title,
+                    detail_msg,
+                    translation_id=tid,
+                )
+            )
+            row_status = "aligned"
+
+        page_rows.append(
+            {
+                "category": en.kind,
+                "translation_id": tid,
+                "en_title": en.title,
+                "pt_title": pt.title,
+                "en_url": _en_url(en),
+                "pt_url": _pt_url(pt),
+                "status": row_status,
+                "detail": detail_msg,
+                "ai_checked": True,
+                "discrepancies": discrepancies,
+                "en_headings": en_m.get("heading_count", 0),
+                "pt_headings": pt_m.get("heading_count", 0),
+                "en_links": en_m.get("link_count", 0),
+                "pt_links": pt_m.get("link_count", 0),
+                "en_words": en_m.get("word_count", 0),
+                "pt_words": pt_m.get("word_count", 0),
+            }
+        )
+        return True
+
+    # --- Pages ---
     for en in page_missing:
         id_note = f"TranslationID: {en.translation_id}" if en.translation_id else f"slug: {en.file_id}"
         findings.append(
@@ -1021,11 +1272,16 @@ def compare_snapshots(
         en_m = en.structure_metrics or {}
         page_rows.append(
             {
+                "category": "page",
                 "translation_id": en.translation_id,
                 "en_title": en.title,
                 "pt_title": "",
+                "en_url": _en_url(en),
+                "pt_url": "",
                 "status": "missing_pt",
                 "detail": f"Missing in PT ({id_note})",
+                "ai_checked": False,
+                "discrepancies": [],
                 "en_headings": en_m.get("heading_count", 0),
                 "pt_headings": 0,
                 "en_links": en_m.get("link_count", 0),
@@ -1050,11 +1306,16 @@ def compare_snapshots(
         pt_m = pt.structure_metrics or {}
         page_rows.append(
             {
+                "category": "page",
                 "translation_id": pt.translation_id,
                 "en_title": "",
                 "pt_title": pt.title,
+                "en_url": "",
+                "pt_url": _pt_url(pt),
                 "status": "extra_pt",
                 "detail": f"No EN counterpart ({id_note})",
+                "ai_checked": False,
+                "discrepancies": [],
                 "en_headings": 0,
                 "pt_headings": pt_m.get("heading_count", 0),
                 "en_links": 0,
@@ -1064,74 +1325,12 @@ def compare_snapshots(
             }
         )
 
-    ai_page_results = _run_ai_qa_on_pairs(page_matched, ai_auditor=ai_auditor) if use_ai else {}
-    ai_pages_checked = 0
-    ai_discrepancies_total = 0
-
-    for idx, (en, pt) in enumerate(page_matched):
+    for en, pt in page_matched:
+        if _record_ai_matched_row("pages", en, pt):
+            continue
         tid = en.translation_id or pt.translation_id
         en_m = en.structure_metrics or {}
         pt_m = pt.structure_metrics or {}
-        qa = ai_page_results.get(idx) if use_ai else None
-
-        if qa and qa.get("ai_checked"):
-            ai_pages_checked += 1
-            discrepancies = qa.get("discrepancies") or []
-            if discrepancies:
-                ai_discrepancies_total += len(discrepancies)
-                structural_drift_count += len(discrepancies)
-                for disc in discrepancies:
-                    d_type = disc.get("discrepancy_type", "Different Content")
-                    loc = disc.get("location", "Page Content")
-                    desc = disc.get("description", "")
-                    findings.append(
-                        ParityFinding(
-                            _discrepancy_severity(d_type),
-                            "pages",
-                            en.title,
-                            pt.title,
-                            f"[{d_type}] {loc}: {desc}",
-                            translation_id=tid,
-                        )
-                    )
-                detail_msg = qa.get("summary") or f"{len(discrepancies)} localization discrepancy(ies) found."
-                row_status = "drift"
-            else:
-                detail_msg = qa.get("summary") or (
-                    "Comparison complete: The Portuguese translation perfectly matches the English canon."
-                )
-                findings.append(
-                    ParityFinding(
-                        "info",
-                        "pages",
-                        en.title,
-                        pt.title,
-                        detail_msg,
-                        translation_id=tid,
-                    )
-                )
-                row_status = "aligned"
-
-            page_rows.append(
-                {
-                    "translation_id": tid,
-                    "en_title": en.title,
-                    "pt_title": pt.title,
-                    "status": row_status,
-                    "detail": detail_msg,
-                    "ai_checked": True,
-                    "discrepancies": discrepancies,
-                    "en_headings": en_m.get("heading_count", 0),
-                    "pt_headings": pt_m.get("heading_count", 0),
-                    "en_links": en_m.get("link_count", 0),
-                    "pt_links": pt_m.get("link_count", 0),
-                    "en_words": en_m.get("word_count", 0),
-                    "pt_words": pt_m.get("word_count", 0),
-                }
-            )
-            continue
-
-        # Fallback when AI QA is disabled or unavailable
         drift = _check_html_structural_drift(en, pt, "pages")
         if drift:
             structural_drift_count += len(drift)
@@ -1155,9 +1354,12 @@ def compare_snapshots(
 
         page_rows.append(
             {
+                "category": "page",
                 "translation_id": tid,
                 "en_title": en.title,
                 "pt_title": pt.title,
+                "en_url": _en_url(en),
+                "pt_url": _pt_url(pt),
                 "status": row_status,
                 "detail": detail_msg,
                 "ai_checked": False,
@@ -1171,18 +1373,7 @@ def compare_snapshots(
             }
         )
 
-    # Sort page rows: issues first (missing_pt -> drift -> extra_pt -> aligned), then TranslationID / title
-    status_rank = {"missing_pt": 0, "drift": 1, "extra_pt": 2, "aligned": 3}
-    page_rows.sort(
-        key=lambda r: (
-            status_rank.get(r["status"], 9),
-            r["translation_id"] or "ZZZZ",
-            r["en_title"] or r["pt_title"],
-        )
-    )
-
     # --- Syllabus (when tagged with TranslationID) ---
-    syl_matched, syl_missing, syl_extra = pair_by_structure(en_syllabus, pt_syllabus)
     for en in syl_missing:
         findings.append(
             ParityFinding(
@@ -1193,6 +1384,20 @@ def compare_snapshots(
                 f"EN syllabus is missing in PT (TranslationID: {en.translation_id}).",
                 translation_id=en.translation_id,
             )
+        )
+        page_rows.append(
+            {
+                "category": "syllabus",
+                "translation_id": en.translation_id,
+                "en_title": en.title,
+                "pt_title": "",
+                "en_url": _en_url(en),
+                "pt_url": "",
+                "status": "missing_pt",
+                "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
         )
     for pt in syl_extra:
         findings.append(
@@ -1205,12 +1410,30 @@ def compare_snapshots(
                 translation_id=pt.translation_id,
             )
         )
+        page_rows.append(
+            {
+                "category": "syllabus",
+                "translation_id": pt.translation_id,
+                "en_title": "",
+                "pt_title": pt.title,
+                "en_url": "",
+                "pt_url": _pt_url(pt),
+                "status": "extra_pt",
+                "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
+        )
     for en, pt in syl_matched:
+        if _record_ai_matched_row("syllabus", en, pt):
+            continue
         tid = en.translation_id or pt.translation_id
         drift = _check_html_structural_drift(en, pt, "syllabus")
         if drift:
             structural_drift_count += len(drift)
             findings.extend(drift)
+            row_status = "drift"
+            detail_msg = " ".join(f.message for f in drift)
         else:
             findings.append(
                 ParityFinding(
@@ -1222,9 +1445,25 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
+            row_status = "aligned"
+            detail_msg = "Aligned"
+        if tid:
+            page_rows.append(
+                {
+                    "category": "syllabus",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": row_status,
+                    "detail": detail_msg,
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
 
     # --- Discussions (when tagged with TranslationID) ---
-    disc_matched, disc_missing, disc_extra = pair_by_structure(en_discussions, pt_discussions)
     for en in disc_missing:
         findings.append(
             ParityFinding(
@@ -1235,6 +1474,20 @@ def compare_snapshots(
                 f"EN discussion is missing in PT (TranslationID: {en.translation_id}).",
                 translation_id=en.translation_id,
             )
+        )
+        page_rows.append(
+            {
+                "category": "discussion",
+                "translation_id": en.translation_id,
+                "en_title": en.title,
+                "pt_title": "",
+                "en_url": _en_url(en),
+                "pt_url": "",
+                "status": "missing_pt",
+                "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
         )
     for pt in disc_extra:
         findings.append(
@@ -1247,7 +1500,24 @@ def compare_snapshots(
                 translation_id=pt.translation_id,
             )
         )
+        page_rows.append(
+            {
+                "category": "discussion",
+                "translation_id": pt.translation_id,
+                "en_title": "",
+                "pt_title": pt.title,
+                "en_url": "",
+                "pt_url": _pt_url(pt),
+                "status": "extra_pt",
+                "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
+        )
     for en, pt in disc_matched:
+        if _record_ai_matched_row("discussions", en, pt):
+            continue
+        tid = en.translation_id or pt.translation_id
         findings.append(
             ParityFinding(
                 "info",
@@ -1255,12 +1525,26 @@ def compare_snapshots(
                 en.title,
                 pt.title,
                 "Discussion pair matched.",
-                translation_id=en.translation_id or pt.translation_id,
+                translation_id=tid,
             )
         )
+        if tid:
+            page_rows.append(
+                {
+                    "category": "discussion",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": "aligned",
+                    "detail": "Aligned",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
 
     # --- Quizzes ---
-    quiz_matched, quiz_missing, quiz_extra = pair_by_structure(en_quizzes, pt_quizzes)
     for en in quiz_missing:
         id_note = f" (TranslationID: {en.translation_id})" if en.translation_id else ""
         findings.append(
@@ -1273,6 +1557,21 @@ def compare_snapshots(
                 translation_id=en.translation_id,
             )
         )
+        if en.translation_id:
+            page_rows.append(
+                {
+                    "category": "quiz",
+                    "translation_id": en.translation_id,
+                    "en_title": en.title,
+                    "pt_title": "",
+                    "en_url": _en_url(en),
+                    "pt_url": "",
+                    "status": "missing_pt",
+                    "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for pt in quiz_extra:
         id_note = f" (TranslationID: {pt.translation_id})" if pt.translation_id else ""
         findings.append(
@@ -1285,6 +1584,21 @@ def compare_snapshots(
                 translation_id=pt.translation_id,
             )
         )
+        if pt.translation_id:
+            page_rows.append(
+                {
+                    "category": "quiz",
+                    "translation_id": pt.translation_id,
+                    "en_title": "",
+                    "pt_title": pt.title,
+                    "en_url": "",
+                    "pt_url": _pt_url(pt),
+                    "status": "extra_pt",
+                    "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for en, pt in quiz_matched:
         tid = en.translation_id or pt.translation_id
         en_refs = len(en.sourcebank_refs)
@@ -1300,7 +1614,9 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
-        else:
+        if _record_ai_matched_row("quizzes", en, pt):
+            continue
+        if not (en_refs and pt_refs and en_refs != pt_refs):
             findings.append(
                 ParityFinding(
                     "info",
@@ -1311,9 +1627,27 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
+        if tid:
+            page_rows.append(
+                {
+                    "category": "quiz",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": "drift" if (en_refs and pt_refs and en_refs != pt_refs) else "aligned",
+                    "detail": (
+                        f"Linked question-bank draws differ (EN {en_refs} vs PT {pt_refs})."
+                        if (en_refs and pt_refs and en_refs != pt_refs)
+                        else "Aligned"
+                    ),
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
 
     # --- Assignments ---
-    asg_matched, asg_missing, asg_extra = pair_by_structure(en_assignments, pt_assignments)
     for en in asg_missing:
         id_note = f" (TranslationID: {en.translation_id})" if en.translation_id else ""
         findings.append(
@@ -1326,6 +1660,21 @@ def compare_snapshots(
                 translation_id=en.translation_id,
             )
         )
+        if en.translation_id:
+            page_rows.append(
+                {
+                    "category": "assignment",
+                    "translation_id": en.translation_id,
+                    "en_title": en.title,
+                    "pt_title": "",
+                    "en_url": _en_url(en),
+                    "pt_url": "",
+                    "status": "missing_pt",
+                    "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for pt in asg_extra:
         id_note = f" (TranslationID: {pt.translation_id})" if pt.translation_id else ""
         findings.append(
@@ -1338,7 +1687,25 @@ def compare_snapshots(
                 translation_id=pt.translation_id,
             )
         )
+        if pt.translation_id:
+            page_rows.append(
+                {
+                    "category": "assignment",
+                    "translation_id": pt.translation_id,
+                    "en_title": "",
+                    "pt_title": pt.title,
+                    "en_url": "",
+                    "pt_url": _pt_url(pt),
+                    "status": "extra_pt",
+                    "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for en, pt in asg_matched:
+        if _record_ai_matched_row("assignments", en, pt):
+            continue
+        tid = en.translation_id or pt.translation_id
         findings.append(
             ParityFinding(
                 "info",
@@ -1346,13 +1713,27 @@ def compare_snapshots(
                 en.title,
                 pt.title,
                 "Assignment pair matched.",
-                translation_id=en.translation_id or pt.translation_id,
+                translation_id=tid,
             )
         )
+        if tid:
+            page_rows.append(
+                {
+                    "category": "assignment",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": "aligned",
+                    "detail": "Aligned",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
 
     # --- Question Banks ---
     consolidation_note = _bank_consolidation_note(en_code)
-    bank_matched, bank_missing, bank_extra = pair_question_banks(en_banks, pt_banks)
     for en in bank_missing:
         id_note = f" TranslationID: {en.translation_id};" if en.translation_id else ""
         findings.append(
@@ -1369,6 +1750,21 @@ def compare_snapshots(
                 translation_id=en.translation_id,
             )
         )
+        if en.translation_id:
+            page_rows.append(
+                {
+                    "category": "question_bank",
+                    "translation_id": en.translation_id,
+                    "en_title": en.title,
+                    "pt_title": "",
+                    "en_url": _en_url(en),
+                    "pt_url": "",
+                    "status": "missing_pt",
+                    "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for pt in bank_extra:
         id_note = f"TranslationID: {pt.translation_id}; " if pt.translation_id else ""
         findings.append(
@@ -1381,8 +1777,25 @@ def compare_snapshots(
                 translation_id=pt.translation_id,
             )
         )
+        if pt.translation_id:
+            page_rows.append(
+                {
+                    "category": "question_bank",
+                    "translation_id": pt.translation_id,
+                    "en_title": "",
+                    "pt_title": pt.title,
+                    "en_url": "",
+                    "pt_url": _pt_url(pt),
+                    "status": "extra_pt",
+                    "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
     for en, pt in bank_matched:
         tid = en.translation_id or pt.translation_id
+        if _record_ai_matched_row("question_banks", en, pt):
+            continue
         ok, detail = answer_keys_compatible(en.answer_keys, pt.answer_keys)
         if not ok:
             findings.append(
@@ -1395,6 +1808,7 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
+            row_status = "drift"
         elif en.item_count != pt.item_count:
             findings.append(
                 ParityFinding(
@@ -1406,6 +1820,7 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
+            row_status = "drift"
         else:
             findings.append(
                 ParityFinding(
@@ -1417,6 +1832,34 @@ def compare_snapshots(
                     translation_id=tid,
                 )
             )
+            row_status = "aligned"
+        if tid:
+            page_rows.append(
+                {
+                    "category": "question_bank",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": row_status,
+                    "detail": detail if row_status == "drift" else "Aligned",
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
+
+    # Sort all audited items: issues first (missing_pt -> drift -> extra_pt -> aligned), then category & TranslationID
+    status_rank = {"missing_pt": 0, "drift": 1, "extra_pt": 2, "aligned": 3}
+    cat_rank = {"page": 0, "syllabus": 1, "assignment": 2, "discussion": 3, "quiz": 4, "question_bank": 5}
+    page_rows.sort(
+        key=lambda r: (
+            status_rank.get(r["status"], 9),
+            cat_rank.get(r.get("category", "page"), 9),
+            r["translation_id"] or "ZZZZ",
+            r["en_title"] or r["pt_title"],
+        )
+    )
 
     actionable = [f for f in findings if f.severity != "info"]
     stats = {
@@ -1476,6 +1919,9 @@ def compare_course_pair(
     pt_code: str = None,
     use_ai: bool = False,
     ai_auditor: Optional[Callable] = None,
+    en_course_url: str = "",
+    pt_course_url: str = "",
+    resolve_canvas_urls: bool = False,
 ) -> ParityReport:
     pt_code = pt_code or f"{en_code}-PT"
     en_dir = os.path.join(history_dir, en_code)
@@ -1493,6 +1939,9 @@ def compare_course_pair(
         pt_snap,
         use_ai=use_ai,
         ai_auditor=ai_auditor,
+        en_course_url=en_course_url,
+        pt_course_url=pt_course_url,
+        resolve_canvas_urls=resolve_canvas_urls,
     )
 
 
@@ -1625,6 +2074,9 @@ def enrich_courses_with_en_pt_parity(
             if not (snapshot_has_translation_ids(en_snap) or snapshot_has_translation_ids(pt_snap)):
                 continue
 
+        en_course_url = (by_code.get(en_code) or {}).get("course_url", "")
+        pt_course_url = (by_code.get(pt_code) or {}).get("course_url", "")
+
         try:
             report = compare_course_pair(
                 history_dir,
@@ -1632,6 +2084,9 @@ def enrich_courses_with_en_pt_parity(
                 pt_code,
                 use_ai=use_ai,
                 ai_auditor=ai_auditor,
+                en_course_url=en_course_url,
+                pt_course_url=pt_course_url,
+                resolve_canvas_urls=use_ai,
             )
             compact = parity_report_to_compact(report)
         except FileNotFoundError as exc:

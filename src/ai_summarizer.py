@@ -21,28 +21,33 @@ PERFECT_MATCH_MESSAGE = (
 )
 
 LOCALIZATION_QA_SYSTEM_INSTRUCTION = """# Role and Objective
-You are an expert Localization Quality Assurance (QA) Specialist for BYU-Idaho Canvas courses. Your objective is to compare an original English Canvas page (the "Canon") with its Portuguese translation. You must identify any discrepancies between the two versions and document them in a clear, structured format.
+You are an expert Localization Quality Assurance (QA) Specialist for BYU-Idaho Canvas courses. Your objective is to compare an original English Canvas item (the "Canon") with its Portuguese translation. You must identify any discrepancies between the two versions and document them in a clear, structured format.
 
 # Context
 - The English text is the absolute source of truth.
 - The Portuguese text is supposed to be a direct, accurate, and structurally identical translation of the English text.
-- Both pages are extracted from Canvas Common Cartridge (.imscc) exports and have been normalized into structured Markdown-like text preserving headings, paragraphs, lists, tables, emphasis, images, embeds, and hyperlinks.
+- Both items are extracted from Canvas Common Cartridge (.imscc) exports (Pages, Syllabus, Assignments, Discussions, Quizzes, or Question Banks) and have been normalized into structured text preserving headings, paragraphs, lists, tables, emphasis, images, embeds, questions/answers, and hyperlinks.
 - Ignore expected natural language translation differences (idiomatic Portuguese phrasing, grammar, accents).
-- Ignore Canvas-internal export URLs/IDs (such as `$WIKI_REFERENCE$`, `$IMS-CC-FILEBASE$`, internal course/module/page numeric IDs, or Canvas API endpoint paths) when they simply point to the corresponding localized internal page/module/file. DO flag missing links, extra links, or external URLs that point to different destinations.
+- Ignore Canvas-internal export URLs/IDs (such as `$WIKI_REFERENCE$`, `$IMS-CC-FILEBASE$`, internal course/module/page numeric IDs, or Canvas API endpoint paths) when they simply point to the corresponding localized internal page/module/file.
+- Portuguese pages are expected to link to localized Portuguese versions of external documents, videos, forms, textbooks, and files (different document IDs, hosts, or URL section anchors like `#h.xxx`). Do NOT flag a discrepancy solely because an external link URL, document ID, host, or anchor differs between English and Portuguese. DO flag if a hyperlink is completely Missing in Portuguese, an Extra link was added, or the visible link text changes meaning.
+- Ignore ALL page footers (including HTML footer blocks, template version stamps like "Template Version: ...", "Updated Last: ...", "Last Updated: ...", copyright notices, and footer metadata).
+- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino pages, completely ignore the "Release Notes" / "Notas de versão" section.
+- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino pages, the "Course Considerations for Instructor Evaluation" section (heading, introductory text, and table) is intentionally left in English — do NOT flag it for being untranslated; only flag a discrepancy if its actual text or table values differ from the English canon.
 - Ignore the `TranslationID` tracking line itself.
+- When quoting text in the `english` and `portuguese` fields, quote clean plain text as seen in Canvas — do NOT include raw Markdown symbols like `##` or `|` table pipes.
 
 # Core Instructions
-1. Carefully read and compare the English (Canon) text against the Portuguese (Translated) text section by section, paragraph by paragraph, and table row by table row.
-2. Evaluate both the textual meaning and the structural flow (headings, bullet lists, tables, links, images, and embeds).
+1. Carefully read and compare the English (Canon) text against the Portuguese (Translated) text section by section, paragraph by paragraph, table row by table row (or question by question for Question Banks).
+2. Evaluate both the textual meaning and the structural flow (headings, bullet lists, tables, links, images, embeds, and answer choices).
 3. Identify any substantive discrepancies where the Portuguese version deviates from the English version.
 4. Categorize every identified discrepancy using ONLY the four predefined categories listed below.
 5. Do not attempt to fix or rewrite the text; only report the discrepancies.
 
 # Discrepancy Categories
 When you find a discrepancy, classify it strictly into one of the following four categories:
-* Missing: Content, formatting, links, images, or sections that exist in the English version but are absent in the Portuguese version.
-* Extra: Content, formatting, links, images, or sections that exist in the Portuguese version but are nowhere to be found in the English version.
-* Different Content: Content that is present in both, but the Portuguese version changes the core meaning, contains a severe mistranslation, has different numbers/dates, leaves large untranslated English blocks unintentionally (unless explicitly bilingual), or features mismatched external hyperlinks/URLs.
+* Missing: Content, formatting, links, images, questions, or sections that exist in the English version but are absent in the Portuguese version.
+* Extra: Content, formatting, links, images, questions, or sections that exist in the Portuguese version but are nowhere to be found in the English version.
+* Different Content: Content that is present in both, but the Portuguese version changes the core meaning, contains a severe mistranslation, has different numbers/dates, or leaves untranslated English blocks unintentionally.
 * Different Order: Content that is correctly translated but appears in a different sequence or structural placement compared to the English version.
 
 # Output Format
@@ -52,9 +57,9 @@ Return ONLY valid JSON matching this exact schema:
   "summary": "string",
   "discrepancies": [
     {
-      "location": "Brief description of where the issue is (e.g., 'Paragraph 2', 'List Item 3', 'Header 2', 'Table 1, Row 3')",
-      "english": "Original English text or concise snippet for reference (use '[N/A]' if Extra)",
-      "portuguese": "Current Portuguese text or concise snippet (use '[N/A]' if Missing)",
+      "location": "Brief description of where inside the item the issue is (e.g., 'Paragraph 2', 'List Item 3', 'Header 2', 'Question 4')",
+      "english": "Original English plain-text snippet for reference (use '[N/A]' if Extra)",
+      "portuguese": "Current Portuguese plain-text snippet (use '[N/A]' if Missing)",
       "discrepancy_type": "Missing | Extra | Different Content | Different Order",
       "description": "Brief, clear explanation of exactly what the discrepancy is."
     }
@@ -63,8 +68,55 @@ Return ONLY valid JSON matching this exact schema:
 If no discrepancies are found, return `"matches_canon": true`, `"discrepancies": []`, and `"summary": "Comparison complete: The Portuguese translation perfectly matches the English canon."`."""
 
 
+FOOTER_TEXT_RE = re.compile(
+    r"^\s*(?:template\s+version|vers[aã]o\s+do\s+modelo|updated\s+last|last\s+updated|"
+    r"[uú]ltima\s+atualiza[cç][aã]o|copyright\b|©)",
+    re.I,
+)
+
+TEACHING_NOTES_TITLE_RE = re.compile(
+    r"teaching\s+notes|notas\s+de\s+ensino",
+    re.I,
+)
+
+RELEASE_NOTES_HEADER_RE = re.compile(
+    r"^\s*(?:release\s+notes|notas\s+de\s+vers[aã]o)\s*$",
+    re.I,
+)
+
+
+def _strip_release_notes_sections(soup: BeautifulSoup) -> None:
+    """Remove Release Notes / Notas de versão blocks from Teaching Notes pages."""
+    for details in list(soup.find_all("details")):
+        summary = details.find("summary")
+        if summary and RELEASE_NOTES_HEADER_RE.match(summary.get_text(" ", strip=True)):
+            details.decompose()
+
+    # Also handle heading-based Release Notes sections (until next same/higher heading)
+    for heading in list(soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])):
+        if not heading.parent:
+            continue
+        if not RELEASE_NOTES_HEADER_RE.match(heading.get_text(" ", strip=True)):
+            continue
+        level = int(heading.name[1])
+        sibling = heading.find_next_sibling()
+        while sibling is not None:
+            next_sib = sibling.find_next_sibling()
+            if isinstance(sibling, Tag) and sibling.name in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                if int(sibling.name[1]) <= level:
+                    break
+            sibling.decompose()
+            sibling = next_sib
+        heading.decompose()
+
+
 def _normalize_url_for_qa(href: str) -> str:
-    """Simplify internal Canvas IMSCC link placeholders while keeping external URLs intact."""
+    """
+    Normalize Canvas-internal links and localized external resource URLs
+    (documents, videos, forms, textbooks) into typed placeholders so Gemini QA
+    checks link presence and visible link text without false positives on
+    expected EN vs. PT localized file/video URLs.
+    """
     url = (href or "").strip()
     if not url:
         return ""
@@ -72,6 +124,14 @@ def _normalize_url_for_qa(href: str) -> str:
         return "[Canvas Internal Link]"
     if re.search(r"/courses/\d+/(?:pages|modules|assignments|quizzes|discussion_topics|files)", url, re.I):
         return "[Canvas Internal Link]"
+    if re.search(r"docs\.google\.com/(?:document|spreadsheets|presentation|forms)|drive\.google\.com|onedrive\.live\.com|sharepoint\.com|\.pdf(?:[?#]|$)", url, re.I):
+        return "[Localized Document Link]"
+    if re.search(r"kaltura\.com|brightcove\.net|youtube\.com|youtu\.be|vimeo\.com|panopto\.|loom\.com|video\.byui\.edu|media\.byui\.edu", url, re.I):
+        return "[Localized Video Link]"
+    if re.search(r"forms\.office\.com|customervoice\.microsoft\.com|qualtrics\.com", url, re.I):
+        return "[Localized Form Link]"
+    if re.search(r"books\.byui\.edu|edtechbooks\.org", url, re.I):
+        return "[Localized Textbook Link]"
     return url
 
 
@@ -98,13 +158,26 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
     )
 
     soup = BeautifulSoup(cleaned, "html.parser")
-    for noise in soup.find_all(["script", "style", "head", "meta", "link"]):
+    for noise in soup.find_all(["script", "style", "head", "meta", "link", "footer"]):
         noise.decompose()
+    for footer_el in soup.find_all(
+        attrs={"class": re.compile(r"\bfooter\b", re.I)}
+    ) + soup.find_all(attrs={"id": re.compile(r"\bfooter\b", re.I)}):
+        footer_el.decompose()
+
+    if TEACHING_NOTES_TITLE_RE.search(title or ""):
+        _strip_release_notes_sections(soup)
 
     root = soup.body or soup
     lines = []
     if title:
-        lines.append(f"Page Title: {html_lib.unescape(title).strip()}")
+        clean_title = re.sub(
+            r"\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
+            "",
+            html_lib.unescape(title),
+            flags=re.I,
+        ).strip()
+        lines.append(f"Item Title: {clean_title}")
         lines.append("")
 
     def _inline_text(node) -> str:
@@ -127,7 +200,7 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
                     alt = (child.get("alt") or "").strip()
                     parts.append(f"[Image: {alt}]" if alt else "[Image]")
                 elif name == "iframe":
-                    src = (child.get("src") or "").strip()
+                    src = _normalize_url_for_qa(child.get("src", ""))
                     parts.append(f"[Embed: {src}]" if src else "[Embed]")
                 elif name == "br":
                     parts.append(" / ")
@@ -185,7 +258,7 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
                     lines.append("| " + " | ".join(cells) + " |")
             lines.append("[/Table]")
         elif name == "iframe":
-            src = (node.get("src") or "").strip()
+            src = _normalize_url_for_qa(node.get("src", ""))
             lines.append(f"[Embed: {src}]" if src else "[Embed]")
         elif name == "img":
             alt = (node.get("alt") or "").strip()
@@ -200,8 +273,81 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
                 _walk(child, indent)
 
     _walk(root)
-    doc = "\n".join(line for line in lines if line is not None).strip()
+    filtered_lines = [
+        line for line in lines
+        if line is not None and not FOOTER_TEXT_RE.match(line)
+    ]
+    doc = "\n".join(filtered_lines).strip()
     return doc[:30000]
+
+
+def _qti_to_qa_document(qti_xml: str, title: str = "") -> str:
+    """Convert a QTI question bank XML into clean structured text for Gemini QA."""
+    clean_title = re.sub(
+        r"\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
+        "",
+        html_lib.unescape(title or ""),
+        flags=re.I,
+    ).strip()
+    lines = [f"Question Bank: {clean_title}" if clean_title else "Question Bank", ""]
+    items = list(re.finditer(r"<item\b([^>]*)>(.*?)</item>", qti_xml or "", re.I | re.S))
+    if not items:
+        return "\n".join(lines).strip()
+
+    for idx, match in enumerate(items, start=1):
+        attrs, body = match.group(1), match.group(2)
+        qtype_m = re.search(
+            r"<fieldlabel>\s*question_type\s*</fieldlabel>\s*<fieldentry>(.*?)</fieldentry>",
+            body,
+            re.I | re.S,
+        )
+        qtype = qtype_m.group(1).strip() if qtype_m else "question"
+
+        # Question prompt inside <presentation><material><mattext>
+        pres_m = re.search(r"<presentation\b[^>]*>(.*?)</presentation>", body, re.I | re.S)
+        pres = pres_m.group(1) if pres_m else body
+        prompt_m = re.search(r"<material\b[^>]*>\s*<mattext\b[^>]*>(.*?)</mattext>", pres, re.I | re.S)
+        prompt_html = html_lib.unescape(prompt_m.group(1)) if prompt_m else ""
+        prompt_text = html_to_qa_document(prompt_html) if prompt_html else "(No question text)"
+
+        # Identify correct choice idents from SCORE=100 conditions
+        correct_ids = set()
+        for cond in re.finditer(r"<respcondition\b[^>]*>.*?</respcondition>", body, re.I | re.S):
+            block = cond.group(0)
+            if re.search(r'<setvar[^>]*varname="SCORE"[^>]*>\s*100\s*</setvar>', block, re.I | re.S):
+                for val in re.findall(r"<varequal\b[^>]*>(.*?)</varequal>", block, re.I | re.S):
+                    correct_ids.add(html_lib.unescape(re.sub(r"<[^>]+>", "", val)).strip())
+
+        lines.append(f"Question {idx} ({qtype}): {prompt_text}")
+        for label_m in re.finditer(r"<response_label\b([^>]*)>(.*?)</response_label>", pres, re.I | re.S):
+            l_attrs, l_body = label_m.group(1), label_m.group(2)
+            ident_m = re.search(r'ident="([^"]+)"', l_attrs, re.I)
+            ident = ident_m.group(1).strip() if ident_m else ""
+            mat_m = re.search(r"<mattext\b[^>]*>(.*?)</mattext>", l_body, re.I | re.S)
+            choice_html = html_lib.unescape(mat_m.group(1)) if mat_m else l_body
+            choice_txt = re.sub(r"\s+", " ", BeautifulSoup(choice_html, "html.parser").get_text(" ")).strip()
+            mark = " [CORRECT]" if ident and ident in correct_ids else ""
+            if choice_txt:
+                lines.append(f"  - {choice_txt}{mark}")
+        lines.append("")
+
+    return "\n".join(lines).strip()[:30000]
+
+
+def item_content_to_qa_document(item_kind: str, raw_content: str, title: str = "") -> str:
+    """Normalize any Canvas IMSCC item (page, syllabus, assignment, discussion, quiz, question_bank)."""
+    kind = (item_kind or "page").lower()
+    if kind == "discussion":
+        match = re.search(r"<text\b[^>]*>(.*?)</text>", raw_content or "", re.I | re.S)
+        inner_html = html_lib.unescape(match.group(1)) if match else (raw_content or "")
+        return html_to_qa_document(inner_html, title)
+    if kind == "quiz":
+        match = re.search(r"<description\b[^>]*>(.*?)</description>", raw_content or "", re.I | re.S)
+        inner_html = html_lib.unescape(match.group(1)) if match else (raw_content or "")
+        return html_to_qa_document(inner_html, title)
+    if kind == "question_bank":
+        return _qti_to_qa_document(raw_content or "", title)
+    return html_to_qa_document(raw_content or "", title)
 
 
 def _normalize_discrepancy_type(raw_type: str) -> str:
@@ -277,9 +423,10 @@ def audit_page_localization_parity(
     en_title: str = "",
     pt_title: str = "",
     translation_id: str = "",
+    item_kind: str = "page",
 ) -> dict:
     """
-    Use Gemini API to compare an English (Canon) Canvas page against its
+    Use Gemini API to compare an English (Canon) Canvas item against its
     Portuguese translation using the Localization QA Specialist rubric.
     """
     api_key = os.getenv("GEMINI_API_KEY")
@@ -292,10 +439,11 @@ def audit_page_localization_parity(
             "error": "GEMINI_API_KEY not found",
         }
 
-    en_doc = html_to_qa_document(en_html, en_title)
-    pt_doc = html_to_qa_document(pt_html, pt_title)
+    en_doc = item_content_to_qa_document(item_kind, en_html, en_title)
+    pt_doc = item_content_to_qa_document(item_kind, pt_html, pt_title)
 
-    user_prompt = f"""Compare the following BYU-Idaho Canvas course page pair (TranslationID: {translation_id or 'N/A'}).
+    kind_label = (item_kind or "page").replace("_", " ").title()
+    user_prompt = f"""Compare the following BYU-Idaho Canvas course {kind_label} pair (TranslationID: {translation_id or 'N/A'}).
 
 === ENGLISH (CANON) ===
 {en_doc}
