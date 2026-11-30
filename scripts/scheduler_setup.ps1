@@ -1,21 +1,51 @@
-# Run this script as Administrator to set up the Task Scheduler
+# Registers the Windows Scheduled Task to run Canvas Course Change Log Automator
+# Triggers on both user logon and workstation unlock.
+# run_hidden.vbs ensures it only executes on Mondays and only once per week.
 
 $taskName = "CanvasCourseChangeLogAutomator"
-$actionScriptPath = Join-Path -Path $PSScriptRoot -ChildPath "..\src\main.py"
-$workingDir = Join-Path -Path $PSScriptRoot -ChildPath ".."
-$pythonExe = "python"
+$projectDir = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath "..")).Path
+$vbsScriptPath = Join-Path -Path $PSScriptRoot -ChildPath "run_hidden.vbs"
 
-# Create action to run the python script
-$action = New-ScheduledTaskAction -Execute $pythonExe -Argument "`"$actionScriptPath`"" -WorkingDirectory $workingDir
+$taskService = New-Object -ComObject Schedule.Service
+$taskService.Connect()
+$rootFolder = $taskService.GetFolder("\")
+$taskDef = $taskService.NewTask(0)
+$taskDef.RegistrationInfo.Description = "Runs Canvas Course Change Log Automator on first login or unlock on Mondays."
+$taskDef.Principal.UserId = "$env:USERDOMAIN\$env:USERNAME"
+$taskDef.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
 
-# Create trigger for user logon
-$trigger = New-ScheduledTaskTrigger -AtLogOn
+# Trigger 1: User Logon
+$logonTrigger = $taskDef.Triggers.Create(9) # TASK_TRIGGER_LOGON
+$logonTrigger.UserId = "$env:USERDOMAIN\$env:USERNAME"
 
-# Ensure it only runs when network is available (since it scrapes the web)
-$settings = New-ScheduledTaskSettingsSet -RunOnlyIfNetworkAvailable
+# Trigger 2: Workstation Unlock
+$unlockTrigger = $taskDef.Triggers.Create(11) # TASK_TRIGGER_SESSION_STATE_CHANGE
+$unlockTrigger.StateChange = 8 # TASK_SESSION_UNLOCK
+$unlockTrigger.UserId = "$env:USERDOMAIN\$env:USERNAME"
 
-# Register the task
-Register-ScheduledTask -Action $action -Trigger $trigger -TaskName $taskName -Description "Runs the Canvas Course Change Log automator on logon." -Settings $settings -Force
+# Settings: Allow running on battery, max execution limit 2 hours
+$taskDef.Settings.DisallowStartIfOnBatteries = $false
+$taskDef.Settings.StopIfGoingOnBatteries = $false
+$taskDef.Settings.ExecutionTimeLimit = "PT2H"
 
-Write-Host "Task '$taskName' registered successfully. It will run on user logon."
-Write-Host "Note: The python script internally handles ensuring it only does the heavy scraping once per week."
+# Action: Launch run_hidden.vbs via wscript.exe
+$action = $taskDef.Actions.Create(0) # TASK_ACTION_EXEC
+$action.Path = "wscript.exe"
+$action.Arguments = "`"$vbsScriptPath`""
+$action.WorkingDirectory = $projectDir
+
+# Register or update task
+# TASK_CREATE_OR_UPDATE = 6, TASK_LOGON_INTERACTIVE_TOKEN = 3
+$task = $rootFolder.RegisterTaskDefinition($taskName, $taskDef, 6, $null, $null, 3)
+
+# Remove legacy startup shortcut if present to prevent double launches
+$startupShortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\CanvasCourseChangeLogAutomator.lnk"
+if (Test-Path $startupShortcut) {
+    Remove-Item $startupShortcut -Force
+    Write-Host "Removed legacy Startup folder shortcut."
+}
+
+Write-Host "Task '$taskName' registered successfully with Logon and Workstation Unlock triggers."
+Write-Host "Triggers: User Logon + Workstation Unlock"
+Write-Host "Target: $vbsScriptPath"
+

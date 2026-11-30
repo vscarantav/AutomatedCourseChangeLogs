@@ -6,3 +6,5 @@ __pycache__/
 
 all_course_history/
 all_courses_history/
+SideQuests/
+*.imscc

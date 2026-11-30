@@ -13,6 +13,8 @@ from parity_comparer import (
     assessment_structure_key,
     classify_assessment_role,
     compare_snapshots,
+    enrich_courses_with_en_pt_parity,
+    extract_translation_id,
     pair_by_structure,
     parity_report_to_compact,
     ResourceItem,
@@ -114,6 +116,208 @@ class ParityComparerTests(unittest.TestCase):
         self.assertEqual(len(compact["highlights"]), 1)
         self.assertEqual(compact["highlights"][0]["severity"], "high")
         self.assertEqual(compact["highlights_omitted"], 1)
+
+    def test_extract_translation_id_handles_html_and_xml_escaped(self):
+        self.assertEqual(
+            extract_translation_id("<p>TranslationID: TEST456-PG-001</p>"),
+            "TEST456-PG-001",
+        )
+        self.assertEqual(
+            extract_translation_id("&lt;p&gt;TranslationID: TEST456-QZ-008&lt;/p&gt;"),
+            "TEST456-QZ-008",
+        )
+        self.assertEqual(extract_translation_id("<p>No ID here</p>"), "")
+
+    def test_compare_snapshots_matches_pages_by_translation_id_and_detects_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "wiki_content"))
+            os.makedirs(os.path.join(pt, "wiki_content"))
+
+            # Matched by TranslationID despite completely different filenames & titles
+            with open(os.path.join(en, "wiki_content", "teaching-notes.html"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<html><title>Teaching Notes</title><body>"
+                    "<h2>Block 1</h2><h2>Block 2</h2><p>Notes</p>"
+                    "<p>TranslationID: TEST456-PG-005</p></body></html>"
+                )
+            with open(os.path.join(pt, "wiki_content", "notas-de-ensino.html"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<html><title>Notas de Ensino</title><body>"
+                    "<h2>Bloco 1</h2><p>Notas</p>"
+                    "<p>TranslationID: TEST456-PG-005</p></body></html>"
+                )
+
+            # Aligned page
+            with open(os.path.join(en, "wiki_content", "rubrics.html"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<html><title>Rubrics</title><body>"
+                    "<h2>Intro</h2><a href='https://example.com'>Link</a>"
+                    "<p>TranslationID: TEST456-PG-003</p></body></html>"
+                )
+            with open(os.path.join(pt, "wiki_content", "rubricas-pt.html"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<html><title>Rubricas</title><body>"
+                    "<h2>Introdução</h2><a href='https://example.com'>Link</a>"
+                    "<p>TranslationID: TEST456-PG-003</p></body></html>"
+                )
+
+            # EN page missing in PT
+            with open(os.path.join(en, "wiki_content", "syllabus-guide.html"), "w", encoding="utf-8") as f:
+                f.write(
+                    "<html><title>Syllabus Guide</title><body>"
+                    "<p>TranslationID: TEST456-PG-009</p></body></html>"
+                )
+
+            report = compare_snapshots("GS170", en, "GS170-PT", pt)
+            self.assertEqual(report.matching_mode, "translation_id")
+            self.assertEqual(report.stats["pages_matched"], 2)
+            self.assertEqual(report.stats["pages_missing_in_pt"], 1)
+            self.assertEqual(report.stats["structural_drift_count"], 1)
+
+            drift_findings = [
+                f for f in report.findings
+                if f.translation_id == "TEST456-PG-005" and f.severity == "medium"
+            ]
+            self.assertEqual(len(drift_findings), 1)
+            self.assertIn("heading count differs", drift_findings[0].message.lower())
+
+            missing_findings = [
+                f for f in report.findings
+                if f.translation_id == "TEST456-PG-009" and f.severity == "high"
+            ]
+            self.assertEqual(len(missing_findings), 1)
+
+            rows_by_tid = {r["translation_id"]: r for r in report.page_rows}
+            self.assertEqual(rows_by_tid["TEST456-PG-003"]["status"], "aligned")
+            self.assertEqual(rows_by_tid["TEST456-PG-005"]["status"], "drift")
+            self.assertEqual(rows_by_tid["TEST456-PG-009"]["status"], "missing_pt")
+
+    def test_compare_snapshots_flags_missing_and_duplicate_translation_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "wiki_content"))
+            os.makedirs(os.path.join(pt, "wiki_content"))
+
+            with open(os.path.join(en, "wiki_content", "p1.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>P1</title><body><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(en, "wiki_content", "p2.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>P2 No ID</title><body><p>Untagged</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "p1-a.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>P1 A</title><body><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "p1-b.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>P1 B</title><body><p>TranslationID: TEST-PG-001</p></body></html>")
+
+            report = compare_snapshots("TEST", en, "TEST-PT", pt)
+            self.assertEqual(report.matching_mode, "mixed")
+            self.assertEqual(report.stats["pages_missing_translation_id"], 1)
+            self.assertTrue(
+                any("Duplicate TranslationID TEST-PG-001" in f.message for f in report.findings)
+            )
+            self.assertTrue(
+                any("missing a TranslationID" in f.message for f in report.findings)
+            )
+
+    def test_enrich_courses_only_includes_pairs_with_translation_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Pair 1: Legacy course without any TranslationIDs -> must be skipped
+            os.makedirs(os.path.join(tmp, "LEG100", "2026-11-30_extracted", "wiki_content"))
+            os.makedirs(os.path.join(tmp, "LEG100-PT", "2026-11-30_extracted", "wiki_content"))
+            with open(os.path.join(tmp, "LEG100", "2026-11-30_extracted", "wiki_content", "home.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Home</title><body><p>Welcome</p></body></html>")
+            with open(os.path.join(tmp, "LEG100-PT", "2026-11-30_extracted", "wiki_content", "inicio.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Início</title><body><p>Bem-vindo</p></body></html>")
+
+            # Pair 2: Course WITH TranslationIDs -> must be audited
+            os.makedirs(os.path.join(tmp, "TID200", "2026-11-30_extracted", "wiki_content"))
+            os.makedirs(os.path.join(tmp, "TID200-PT", "2026-11-30_extracted", "wiki_content"))
+            with open(os.path.join(tmp, "TID200", "2026-11-30_extracted", "wiki_content", "home.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Home</title><body><p>TranslationID: TID200-PG-001</p></body></html>")
+            with open(os.path.join(tmp, "TID200-PT", "2026-11-30_extracted", "wiki_content", "inicio.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Início</title><body><p>TranslationID: TID200-PG-001</p></body></html>")
+
+            courses_data = [
+                {"course_name": "LEG100"},
+                {"course_name": "LEG100-PT"},
+                {"course_name": "TID200"},
+                {"course_name": "TID200-PT"},
+            ]
+            compared = enrich_courses_with_en_pt_parity(courses_data, tmp, use_ai=False)
+            self.assertEqual(compared, 1)
+            by_name = {c["course_name"]: c for c in courses_data}
+            self.assertNotIn("en_pt_parity", by_name["LEG100"])
+            self.assertNotIn("en_pt_parity", by_name["LEG100-PT"])
+            self.assertIn("en_pt_parity", by_name["TID200"])
+            self.assertEqual(by_name["TID200"]["en_pt_parity"]["matching_mode"], "translation_id")
+
+    def test_compare_snapshots_with_ai_localization_qa_records_discrepancies(self):
+        from ai_summarizer import html_to_qa_document, _parse_qa_json_response
+
+        doc = html_to_qa_document(
+            "<html><body><h2>Intro</h2><p>Read <a href='https://byui.edu'>BYUI</a> "
+            "and <a href='$WIKI_REFERENCE$/pages/g123'>Module</a></p>"
+            "<p>TranslationID: TEST-PG-001</p></body></html>",
+            title="Intro Page",
+        )
+        self.assertIn("## Intro", doc)
+        self.assertIn("[BYUI](https://byui.edu)", doc)
+        self.assertIn("[Canvas Internal Link]", doc)
+        self.assertNotIn("TranslationID", doc)
+
+        parsed_ok = _parse_qa_json_response('{"matches_canon": true, "discrepancies": []}')
+        self.assertTrue(parsed_ok["matches_canon"])
+        self.assertIn("perfectly matches the English canon", parsed_ok["summary"])
+
+        def fake_auditor(en_html, pt_html, en_title, pt_title, translation_id):
+            if translation_id == "TEST-PG-001":
+                return {
+                    "ai_checked": True,
+                    "matches_canon": False,
+                    "summary": "1 localization discrepancy found.",
+                    "discrepancies": [
+                        {
+                            "location": "Paragraph 1",
+                            "english": "Welcome to week 3.",
+                            "portuguese": "Bem-vindos à semana 4.",
+                            "discrepancy_type": "Different Content",
+                            "description": "Week number was translated as 4 instead of 3.",
+                        }
+                    ],
+                    "error": "",
+                }
+            return {
+                "ai_checked": True,
+                "matches_canon": True,
+                "summary": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
+                "discrepancies": [],
+                "error": "",
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "wiki_content"))
+            os.makedirs(os.path.join(pt, "wiki_content"))
+            with open(os.path.join(en, "wiki_content", "p1.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Week 3</title><body><p>Welcome to week 3.</p><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "p1.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Semana 4</title><body><p>Bem-vindos à semana 4.</p><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(en, "wiki_content", "p2.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Tips</title><body><p>Tips.</p><p>TranslationID: TEST-PG-002</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "p2.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Dicas</title><body><p>Dicas.</p><p>TranslationID: TEST-PG-002</p></body></html>")
+
+            report = compare_snapshots("TEST", en, "TEST-PT", pt, use_ai=True, ai_auditor=fake_auditor)
+            self.assertTrue(report.ai_qa_enabled)
+            self.assertEqual(report.stats["ai_pages_checked"], 2)
+            self.assertEqual(report.stats["ai_discrepancies_total"], 1)
+            self.assertEqual(report.stats["high_findings"], 1)
+            by_tid = {r["translation_id"]: r for r in report.page_rows}
+            self.assertEqual(by_tid["TEST-PG-001"]["status"], "drift")
+            self.assertEqual(len(by_tid["TEST-PG-001"]["discrepancies"]), 1)
+            self.assertEqual(by_tid["TEST-PG-002"]["status"], "aligned")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,9 @@ src_path = os.path.join(root_dir, 'src')
 if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
+# pyrefly: ignore [missing-import]
 from config_loader import load_config
+# pyrefly: ignore [missing-import]
 from emailer import send_report
 
 

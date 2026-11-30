@@ -1,4 +1,4 @@
-﻿:root {
+:root {
             --audit-navy: #102a43;
             --audit-navy-2: #1f4667;
             --audit-teal: #0f766e;
@@ -507,10 +507,412 @@
         }
 
         .impact-badge,
-        .link-issue-badge {
+        .link-issue-badge,
+        .parity-badge,
+        .parity-mode-badge {
             border-radius: 999px;
             font-size: 11px;
             letter-spacing: .02em;
+        }
+
+        .parity-summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 14px;
+            margin: 18px 0 24px;
+        }
+
+        .parity-metric-card {
+            padding: 18px 20px;
+            border: 1px solid var(--audit-border);
+            border-radius: 14px;
+            background: var(--audit-paper);
+            box-shadow: 0 10px 26px rgba(16, 42, 67, .06);
+        }
+
+        .parity-metric-value {
+            color: var(--audit-navy);
+            font-size: 1.75rem;
+            font-weight: 750;
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .parity-metric-value.parity-metric-danger {
+            color: var(--audit-red);
+        }
+
+        .parity-metric-value.parity-metric-teal {
+            color: var(--audit-teal);
+        }
+
+        .parity-metric-label {
+            margin-top: 6px;
+            color: var(--audit-muted);
+            font-size: .82rem;
+            font-weight: 600;
+        }
+
+        .parity-course-card > .course-accordion-header {
+            border-left: 5px solid var(--audit-teal);
+            background: linear-gradient(90deg, #edf9f7, #ffffff);
+        }
+
+        .parity-course-card[data-parity-severity="high"] > .course-accordion-header,
+        .parity-course-card[data-parity-severity="high"] > .course-accordion-header:hover {
+            border-left-color: var(--audit-red);
+            background: linear-gradient(90deg, rgba(180, 35, 24, .10), rgba(180, 35, 24, .02) 58%, #ffffff 100%);
+        }
+
+        .parity-course-card[data-parity-severity="medium"] > .course-accordion-header,
+        .parity-course-card[data-parity-severity="medium"] > .course-accordion-header:hover {
+            border-left-color: var(--audit-gold);
+            background: linear-gradient(90deg, rgba(217, 155, 43, .14), rgba(217, 155, 43, .03) 58%, #ffffff 100%);
+        }
+
+        .parity-mode-badge {
+            padding: 4px 10px;
+            font-weight: 700;
+            white-space: nowrap;
+            border: 1px solid var(--audit-border);
+            background: #f4f7fa;
+            color: var(--audit-muted);
+        }
+
+        .parity-mode-badge.mode-tid {
+            border-color: #9fd8d1;
+            background: var(--audit-teal-soft);
+            color: var(--audit-teal-deep);
+        }
+
+        .parity-mode-badge.mode-mixed {
+            border-color: #efd08b;
+            background: var(--audit-gold-soft);
+            color: #805500;
+        }
+
+        .parity-badge.parity-high {
+            background: var(--audit-red-soft);
+            color: var(--audit-red);
+            border-color: #f3b5b0;
+        }
+
+        .parity-badge.parity-medium {
+            background: var(--audit-gold-soft);
+            color: #805500;
+            border-color: #efd08b;
+        }
+
+        .parity-badge.parity-aligned {
+            background: var(--audit-teal-soft);
+            color: var(--audit-teal-deep);
+            border-color: #9fd8d1;
+        }
+
+        .parity-stats-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        .parity-stat-chip {
+            padding: 6px 12px;
+            border: 1px solid var(--audit-border);
+            border-radius: 10px;
+            background: #f8fafc;
+            color: var(--audit-ink);
+            font-size: .84rem;
+        }
+
+        .parity-stat-chip strong {
+            color: var(--audit-navy);
+        }
+
+        .parity-block {
+            padding: 14px 16px;
+            margin-bottom: 16px;
+            border: 1px solid var(--audit-border);
+            border-left: 4px solid var(--audit-teal);
+            border-radius: 10px;
+            background: #f8fbfd;
+            color: var(--audit-ink);
+        }
+
+        .parity-findings-list {
+            margin: 10px 0 0;
+            padding-left: 0;
+            list-style: none;
+        }
+
+        .parity-findings-list li {
+            padding: 8px 10px;
+            margin-bottom: 8px;
+            border: 1px solid #e6edf2;
+            border-radius: 8px;
+            background: var(--audit-paper);
+            font-size: .9rem;
+            line-height: 1.45;
+        }
+
+        .parity-sev-pill {
+            display: inline-block;
+            padding: 2px 7px;
+            margin-right: 6px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .04em;
+            vertical-align: middle;
+        }
+
+        .parity-sev-high {
+            background: var(--audit-red-soft);
+            color: var(--audit-red);
+        }
+
+        .parity-sev-medium {
+            background: var(--audit-gold-soft);
+            color: #805500;
+        }
+
+        .parity-sev-low {
+            background: #e6f0fa;
+            color: #1f4667;
+        }
+
+        .parity-tid-chip {
+            display: inline-block;
+            padding: 2px 7px;
+            margin-right: 6px;
+            border-radius: 6px;
+            background: #edf2f7;
+            color: var(--audit-navy);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-align: middle;
+        }
+
+        .parity-pages-details {
+            margin-top: 14px;
+            border: 1px solid var(--audit-border);
+            border-radius: 10px;
+            background: var(--audit-paper);
+            overflow: hidden;
+        }
+
+        .parity-pages-details > summary {
+            padding: 11px 14px;
+            cursor: pointer;
+            font-weight: 700;
+            font-size: .9rem;
+            color: var(--audit-navy);
+            background: #f7fafc;
+            border-bottom: 1px solid transparent;
+            user-select: none;
+        }
+
+        .parity-pages-details[open] > summary {
+            border-bottom-color: var(--audit-border);
+        }
+
+        .parity-table-wrap {
+            overflow-x: auto;
+        }
+
+        .parity-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: .86rem;
+        }
+
+        .parity-table th {
+            padding: 9px 12px;
+            text-align: left;
+            font-size: .76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .04em;
+            color: var(--audit-muted);
+            background: #fbfdfe;
+            border-bottom: 1px solid var(--audit-border);
+            white-space: nowrap;
+        }
+
+        .parity-table td {
+            padding: 9px 12px;
+            border-bottom: 1px solid #eef2f6;
+            color: var(--audit-ink);
+            vertical-align: top;
+        }
+
+        .parity-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .parity-status-pill {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .parity-status-aligned {
+            background: var(--audit-teal-soft);
+            color: var(--audit-teal-deep);
+        }
+
+        .parity-status-drift {
+            background: var(--audit-gold-soft);
+            color: #805500;
+        }
+
+        .parity-status-missing_pt {
+            background: var(--audit-red-soft);
+            color: var(--audit-red);
+        }
+
+        .parity-status-extra_pt {
+            background: #e6f0fa;
+            color: #1f4667;
+        }
+
+        .parity-card-actions {
+            margin-top: 12px;
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        .parity-open-course-btn {
+            padding: 7px 14px;
+            border: 1px solid var(--audit-border);
+            border-radius: 8px;
+            background: var(--audit-paper);
+            color: var(--audit-teal-deep);
+            font-size: .84rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: .18s ease;
+        }
+
+        .parity-open-course-btn:hover {
+            border-color: var(--audit-teal);
+            background: var(--audit-teal-soft);
+        }
+
+        .parity-empty-card {
+            padding: 28px 24px;
+            border: 1px dashed var(--audit-border);
+            border-radius: 14px;
+            background: var(--audit-paper);
+            color: var(--audit-muted);
+            text-align: center;
+        }
+
+        .parity-mode-badge.mode-ai {
+            border-color: #c5b4f0;
+            background: #f3effd;
+            color: #4c2d9c;
+        }
+
+        .parity-qa-section-title {
+            margin: 18px 0 10px;
+            color: var(--audit-navy);
+            font-size: .95rem;
+            font-weight: 750;
+            letter-spacing: -.01em;
+        }
+
+        .parity-page-qa-item {
+            margin-bottom: 10px;
+            border: 1px solid var(--audit-border);
+            border-radius: 10px;
+            background: var(--audit-paper);
+            overflow: hidden;
+        }
+
+        .parity-page-qa-item > summary {
+            padding: 11px 14px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            background: #f8fbfd;
+            font-size: .9rem;
+            color: var(--audit-ink);
+            list-style: none;
+        }
+
+        .parity-page-qa-item > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .parity-page-qa-item[open] > summary {
+            border-bottom: 1px solid var(--audit-border);
+        }
+
+        .parity-page-qa-title {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .parity-page-qa-body {
+            padding: 12px 14px;
+            background: var(--audit-paper);
+        }
+
+        .parity-perfect-match {
+            padding: 10px 14px;
+            border-left: 3px solid var(--audit-teal);
+            border-radius: 6px;
+            background: #effaf8;
+            color: var(--audit-teal-deep);
+            font-size: .88rem;
+            font-weight: 600;
+        }
+
+        .parity-disc-pill {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .parity-disc-missing {
+            background: var(--audit-red-soft);
+            color: var(--audit-red);
+        }
+
+        .parity-disc-different-content {
+            background: #ffedd5;
+            color: #9a3412;
+        }
+
+        .parity-disc-extra {
+            background: #e6f0fa;
+            color: #1f4667;
+        }
+
+        .parity-disc-different-order {
+            background: #f3e8ff;
+            color: #6b21a8;
+        }
+
+        .parity-snippet {
+            max-width: 280px;
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-size: .83rem;
+            color: var(--audit-ink);
         }
 
         a {
@@ -605,6 +1007,10 @@
             .nav-links {
                 display: grid;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .nav-links button:last-child:nth-child(odd) {
+                grid-column: 1 / -1;
             }
 
             .nav-links button {

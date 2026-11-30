@@ -159,66 +159,287 @@ def generate_impact_badge_html(impact):
     )
 
 
+def parity_matching_mode_badge(matching_mode):
+    mode = str(matching_mode or "legacy_heuristic")
+    if mode == "translation_id":
+        return "<span class='parity-mode-badge mode-tid'>TranslationID</span>"
+    if mode == "mixed":
+        return "<span class='parity-mode-badge mode-mixed'>Mixed ID / Fallback</span>"
+    return "<span class='parity-mode-badge'>Legacy Match</span>"
+
+
+def parity_discrepancy_badge(discrepancy_type):
+    label = str(discrepancy_type or "Different Content").strip()
+    cls_map = {
+        "Missing": "parity-disc-missing",
+        "Extra": "parity-disc-extra",
+        "Different Content": "parity-disc-different-content",
+        "Different Order": "parity-disc-different-order",
+    }
+    cls = cls_map.get(label, "parity-disc-different-content")
+    return f"<span class='parity-disc-pill {cls}'>{html.escape(label)}</span>"
+
+
 def generate_en_pt_parity_html(parity, compact=False):
-    """Render a compact EN-canon vs PT parity block for designers."""
+    """Render EN-canon vs PT language parity audit details for designers."""
     if not parity:
         return ""
 
     stats = parity.get("stats") or {}
     actionable = int(stats.get("actionable_findings") or 0)
-    if actionable <= 0 and not parity.get("highlights"):
-        return ""
-
     en_code = html.escape(str(parity.get("en_code", "")))
     pt_code = html.escape(str(parity.get("pt_code", "")))
+    en_snap = html.escape(str(parity.get("en_snapshot", "")).replace("_extracted", ""))
+    pt_snap = html.escape(str(parity.get("pt_snapshot", "")).replace("_extracted", ""))
     high = int(stats.get("high_findings") or 0)
     medium = int(stats.get("medium_findings") or 0)
+    low = int(stats.get("low_findings") or 0)
+
+    pages_en = int(stats.get("pages_en") or 0)
+    pages_matched = int(stats.get("pages_matched") or 0)
     pages_missing = int(stats.get("pages_missing_in_pt") or 0)
-    quizzes_missing = int(stats.get("quizzes_missing_in_pt") or 0)
-    assignments_missing = int(stats.get("assignments_missing_in_pt") or 0)
-    banks_missing = int(stats.get("banks_missing_in_pt") or 0)
+    quizzes_en = int(stats.get("quizzes_en") or 0)
+    quizzes_matched = int(stats.get("quizzes_matched") or 0)
+    assignments_en = int(stats.get("assignments_en") or 0)
+    assignments_matched = int(stats.get("assignments_matched") or 0)
+    banks_en = int(stats.get("banks_en") or 0)
+    banks_matched = int(stats.get("banks_matched") or 0)
+    discussions_en = int(stats.get("discussions_en") or 0)
+    discussions_matched = int(stats.get("discussions_matched") or 0)
+    syllabus_en = int(stats.get("syllabus_en") or 0)
+    syllabus_matched = int(stats.get("syllabus_matched") or 0)
+
+    chips = [
+        f"<span class='parity-stat-chip'>Pages: <strong>{pages_matched}/{pages_en}</strong> matched</span>",
+        f"<span class='parity-stat-chip'>Quizzes: <strong>{quizzes_matched}/{quizzes_en}</strong> matched</span>",
+        f"<span class='parity-stat-chip'>Assignments: <strong>{assignments_matched}/{assignments_en}</strong> matched</span>",
+        f"<span class='parity-stat-chip'>Question Banks: <strong>{banks_matched}/{banks_en}</strong> matched</span>",
+    ]
+    if discussions_en:
+        chips.append(
+            f"<span class='parity-stat-chip'>Discussions: <strong>{discussions_matched}/{discussions_en}</strong> matched</span>"
+        )
+    if syllabus_en:
+        chips.append(
+            f"<span class='parity-stat-chip'>Syllabus: <strong>{syllabus_matched}/{syllabus_en}</strong> matched</span>"
+        )
+    stats_strip_html = f"<div class='parity-stats-strip'>{''.join(chips)}</div>"
+
+    page_rows = parity.get("page_rows") or []
+    ai_mode = bool(parity.get("ai_qa_enabled")) or any(
+        r.get("ai_checked") for r in page_rows
+    )
+
+    # When Gemini Localization QA ran on pages, show non-page highlights in the
+    # summary callout so page discrepancies aren't duplicated outside their QA tables.
+    highlight_items = parity.get("highlights") or []
+    if ai_mode:
+        filtered_highlights = [
+            item for item in highlight_items
+            if item.get("category") != "pages" or not item.get("pt_title")
+        ]
+    else:
+        filtered_highlights = highlight_items
 
     rows = []
-    for item in parity.get("highlights") or []:
-        severity = html.escape(str(item.get("severity", "")).upper())
-        category = html.escape(str(item.get("category", "")).replace("_", " "))
+    for item in filtered_highlights:
+        raw_sev = str(item.get("severity", "medium")).lower()
+        sev_cls = raw_sev if raw_sev in {"high", "medium", "low"} else "medium"
+        severity = html.escape(raw_sev.upper())
+        category = html.escape(str(item.get("category", "")).replace("_", " ").title())
+        tid = html.escape(str(item.get("translation_id") or ""))
+        tid_html = f"<span class='parity-tid-chip'>{tid}</span>" if tid else ""
         en_title = html.escape(item.get("en_title") or "—")
         pt_title = html.escape(item.get("pt_title") or "—")
         message = html.escape(item.get("message") or "")
         rows.append(
-            "<li style='margin-bottom: 0.45rem;'>"
-            f"<strong>[{severity}]</strong> {category}: "
-            f"EN <code>{en_title}</code> → PT <code>{pt_title}</code> — {message}"
+            "<li>"
+            f"<span class='parity-sev-pill parity-sev-{sev_cls}'>{severity}</span>"
+            f"{tid_html}"
+            f"<strong>{category}:</strong> "
+            f"EN <code>{en_title}</code> &rarr; PT <code>{pt_title}</code> &mdash; {message}"
             "</li>"
         )
 
     omitted = int(parity.get("highlights_omitted") or 0)
-    if omitted:
-        rows.append(f"<li><em>+ {omitted} more gap(s) in the full parity details</em></li>")
+    if omitted and not ai_mode:
+        rows.append(
+            f"<li><em>+ {omitted} more gap(s) omitted for brevity</em></li>"
+        )
 
     list_html = ""
     if rows:
-        list_html = (
-            "<ul style='margin: 0.75rem 0 0; padding-left: 1.25rem;'>"
-            + "".join(rows)
-            + "</ul>"
+        list_html = f"<ul class='parity-findings-list'>{''.join(rows)}</ul>"
+
+    snap_note = ""
+    if en_snap or pt_snap:
+        snap_note = f" (EN snapshot: {en_snap or 'latest'}, PT snapshot: {pt_snap or 'latest'})"
+
+    if actionable > 0:
+        qa_note = ""
+        if ai_mode:
+            ai_checked_cnt = int(stats.get("ai_pages_checked") or sum(1 for r in page_rows if r.get("ai_checked")))
+            ai_disc_cnt = int(stats.get("ai_discrepancies_total") or sum(len(r.get("discrepancies") or []) for r in page_rows))
+            qa_note = f" Gemini Localization QA reviewed {ai_checked_cnt} page(s) and found {ai_disc_cnt} page discrepancy(ies)."
+        summary = (
+            f"{actionable} gap(s) detected where Portuguese may not mirror canonical English "
+            f"(High: {high}, Medium: {medium}, Low: {low}).{qa_note}"
+        )
+    else:
+        summary = (
+            "Comparison complete: The Portuguese translation perfectly matches the English canon."
         )
 
-    summary = (
-        f"{actionable} gap(s) where Portuguese may not reflect English "
-        f"(high={high}, medium={medium}). "
-        f"Missing in PT — pages: {pages_missing}, quizzes: {quizzes_missing}, "
-        f"assignments: {assignments_missing}, question banks: {banks_missing}."
-    )
+    pages_section_html = ""
+    if page_rows and ai_mode:
+        qa_items_html = []
+        for row in page_rows:
+            r_status = str(row.get("status", "aligned"))
+            tid = html.escape(str(row.get("translation_id") or "—"))
+            en_t = html.escape(str(row.get("en_title") or "—"))
+            pt_t = html.escape(str(row.get("pt_title") or "—"))
+            discrepancies = row.get("discrepancies") or []
+
+            if r_status == "missing_pt":
+                pill = "<span class='parity-status-pill parity-status-missing_pt'>Missing in PT</span>"
+                open_attr = " open"
+                body_html = f"<div style='color: var(--audit-red); font-size: 0.88rem;'>{html.escape(str(row.get('detail') or 'EN page is missing in PT.'))}</div>"
+            elif r_status == "extra_pt":
+                pill = "<span class='parity-status-pill parity-status-extra_pt'>Extra in PT</span>"
+                open_attr = " open"
+                body_html = f"<div style='color: var(--audit-navy-2); font-size: 0.88rem;'>{html.escape(str(row.get('detail') or 'PT page has no EN counterpart.'))}</div>"
+            elif discrepancies:
+                cnt = len(discrepancies)
+                pill = f"<span class='parity-status-pill parity-status-drift'>{cnt} Discrepanc{'y' if cnt == 1 else 'ies'}</span>"
+                open_attr = " open"
+                disc_rows = []
+                for d in discrepancies:
+                    loc = html.escape(str(d.get("location") or "Page Content"))
+                    en_snip = html.escape(str(d.get("english") or "[N/A]"))
+                    pt_snip = html.escape(str(d.get("portuguese") or "[N/A]"))
+                    d_badge = parity_discrepancy_badge(d.get("discrepancy_type"))
+                    desc = html.escape(str(d.get("description") or ""))
+                    disc_rows.append(
+                        "<tr>"
+                        f"<td><strong>{loc}</strong></td>"
+                        f"<td class='parity-snippet'>{en_snip}</td>"
+                        f"<td class='parity-snippet'>{pt_snip}</td>"
+                        f"<td>{d_badge}</td>"
+                        f"<td>{desc}</td>"
+                        "</tr>"
+                    )
+                body_html = f"""
+                <div class="parity-table-wrap">
+                    <table class="parity-table">
+                        <thead>
+                            <tr>
+                                <th>Location / Element</th>
+                                <th>English (Canon)</th>
+                                <th>Portuguese (Translated)</th>
+                                <th>Discrepancy Type</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {"".join(disc_rows)}
+                        </tbody>
+                    </table>
+                </div>
+                """
+            else:
+                pill = "<span class='parity-status-pill parity-status-aligned'>Aligned</span>"
+                open_attr = ""
+                detail_txt = html.escape(
+                    str(row.get("detail") or "Comparison complete: The Portuguese translation perfectly matches the English canon.")
+                )
+                body_html = f"<div class='parity-perfect-match'>{detail_txt}</div>"
+
+            qa_items_html.append(
+                f"""
+                <details class="parity-page-qa-item"{open_attr}>
+                    <summary>
+                        <span class="parity-page-qa-title">
+                            <span class="parity-tid-chip">{tid}</span>
+                            <strong>{en_t}</strong>
+                            <span style="color: var(--text-muted);">&rarr;</span>
+                            <span>{pt_t}</span>
+                        </span>
+                        {pill}
+                    </summary>
+                    <div class="parity-page-qa-body">
+                        {body_html}
+                    </div>
+                </details>
+                """
+            )
+
+        pages_section_html = (
+            f"<div class='parity-qa-section-title'>Page-by-Page Localization QA ({len(page_rows)} page{'s' if len(page_rows) != 1 else ''})</div>"
+            + "".join(qa_items_html)
+        )
+    elif page_rows:
+        status_labels = {
+            "aligned": "Aligned",
+            "drift": "Structural Drift",
+            "missing_pt": "Missing in PT",
+            "extra_pt": "Extra in PT",
+        }
+        table_body = []
+        for row in page_rows:
+            r_status = str(row.get("status", "aligned"))
+            s_cls = r_status if r_status in status_labels else "aligned"
+            s_label = status_labels.get(r_status, r_status.title())
+            tid = html.escape(str(row.get("translation_id") or "—"))
+            en_t = html.escape(str(row.get("en_title") or "—"))
+            pt_t = html.escape(str(row.get("pt_title") or "—"))
+            detail = html.escape(str(row.get("detail") or ""))
+            en_h = int(row.get("en_headings") or 0)
+            pt_h = int(row.get("pt_headings") or 0)
+            en_l = int(row.get("en_links") or 0)
+            pt_l = int(row.get("pt_links") or 0)
+            metrics_hint = f"H: {en_h}/{pt_h} · L: {en_l}/{pt_l}"
+            table_body.append(
+                "<tr>"
+                f"<td><code>{tid}</code></td>"
+                f"<td>{en_t}</td>"
+                f"<td>{pt_t}</td>"
+                f"<td><span class='parity-status-pill parity-status-{s_cls}'>{s_label}</span></td>"
+                f"<td>{detail}<div style='color: var(--text-muted); font-size: 0.78rem; margin-top: 2px;'>{metrics_hint}</div></td>"
+                "</tr>"
+            )
+        open_attr = " open" if parity.get("matching_mode") in {"translation_id", "mixed"} else ""
+        pages_section_html = f"""
+        <details class="parity-pages-details"{open_attr}>
+            <summary>Page-by-Page Comparison ({len(page_rows)} page{'s' if len(page_rows) != 1 else ''})</summary>
+            <div class="parity-table-wrap">
+                <table class="parity-table">
+                    <thead>
+                        <tr>
+                            <th>TranslationID</th>
+                            <th>Canonical EN Page</th>
+                            <th>Portuguese (PT) Page</th>
+                            <th>Status</th>
+                            <th>Audit Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {"".join(table_body)}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        """
 
     margin = "margin-bottom: 1rem;" if compact else "margin-bottom: 1.5rem;"
     return f"""
-    <div class="parity-block" style="background: rgba(100, 181, 246, 0.08); border-left: 4px solid #64b5f6; padding: 1rem; {margin} border-radius: 4px;">
-        <strong style="color: #64b5f6;">EN/PT Parity ({en_code} → {pt_code}):</strong>
-        English is canon. Course Designers should align PT with EN when gaps appear.
-        <p style="margin: 0.5rem 0 0; color: var(--text-muted); font-size: 0.9rem;">{summary}</p>
+    {stats_strip_html}
+    <div class="parity-block" style="{margin}">
+        <strong>EN/PT Parity ({en_code} &rarr; {pt_code})</strong>
+        <span style="color: var(--text-muted); font-size: 0.85rem;">{snap_note}</span>
+        <p style="margin: 0.45rem 0 0; color: var(--text-muted); font-size: 0.9rem;">{summary}</p>
         {list_html}
     </div>
+    {pages_section_html}
     """
 
 
@@ -721,6 +942,36 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
             const catKey = el.id.replace('metric-cat-', '');
             el.textContent = catTotals[catKey] || 0;
         });
+
+        let parityPairs = 0;
+        let parityGaps = 0;
+        let parityHigh = 0;
+        let parityAligned = 0;
+        document.querySelectorAll('.parity-course-card').forEach(el => {
+            const designersAttr = (el.getAttribute('data-designers') || el.getAttribute('data-designer') || '');
+            const cardDesigners = designersAttr.split('|').filter(Boolean);
+            const matches = (designer === 'all' || cardDesigners.includes(designer));
+            el.style.display = matches ? 'block' : 'none';
+            if (matches) {
+                parityPairs++;
+                const gaps = parseInt(el.getAttribute('data-parity-gaps'), 10) || 0;
+                parityGaps += gaps;
+                parityHigh += parseInt(el.getAttribute('data-parity-high'), 10) || 0;
+                if (gaps === 0) {
+                    parityAligned++;
+                }
+            }
+        });
+        const elParityPairs = document.getElementById('metric-parity-pairs');
+        if (elParityPairs) elParityPairs.textContent = parityPairs;
+        const elParityGaps = document.getElementById('metric-parity-gaps-total');
+        if (elParityGaps) elParityGaps.textContent = parityGaps;
+        const elParityHigh = document.getElementById('metric-parity-high');
+        if (elParityHigh) elParityHigh.textContent = parityHigh;
+        const elParityAligned = document.getElementById('metric-parity-aligned');
+        if (elParityAligned) elParityAligned.textContent = parityAligned;
+        const elParityEmpty = document.getElementById('parity-empty-state');
+        if (elParityEmpty) elParityEmpty.style.display = parityPairs ? 'none' : 'block';
     }
     
     document.addEventListener('DOMContentLoaded', () => {
@@ -800,55 +1051,145 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
                 dashboard_html += f"<li><em>+ {len(issues) - 8} more</em></li>"
             dashboard_html += "</ul></div>"
 
-    # EN/PT parity temporarily disabled — re-enable with enrichment in main.py.
-    parity_tab_html = ""
-    parity_tab_button = ""
-    parity_tab_panel = ""
-    # parity_gap_courses = [
-    #     c for c in courses_data
-    #     if int(((c.get("en_pt_parity") or {}).get("stats") or {}).get("actionable_findings") or 0) > 0
-    #     and not str(c.get("course_name", "")).endswith("-PT")
-    # ]
-    # if not parity_gap_courses:
-    #     parity_gap_courses = [
-    #         c for c in courses_data
-    #         if int(((c.get("en_pt_parity") or {}).get("stats") or {}).get("actionable_findings") or 0) > 0
-    #     ]
-    #     seen_pairs = set()
-    #     deduped = []
-    #     for c in parity_gap_courses:
-    #         en_code = (c.get("en_pt_parity") or {}).get("en_code")
-    #         if en_code in seen_pairs:
-    #             continue
-    #         seen_pairs.add(en_code)
-    #         deduped.append(c)
-    #     parity_gap_courses = deduped
-    #
-    # if parity_gap_courses:
-    #     parity_tab_html = (
-    #         "<h2>EN/PT Parity Gaps</h2>"
-    #         "<p style='color: var(--text-muted); font-size: 0.9rem;'>"
-    #         "Course Designers should mirror EN pages, quizzes, assignments, "
-    #         "and question/answer coverage in Portuguese.</p>"
-    #     )
-    #     for c in parity_gap_courses:
-    #         parity = c.get("en_pt_parity") or {}
-    #         course_context_html = generate_course_context_html(c)
-    #         actionable = int((parity.get("stats") or {}).get("actionable_findings") or 0)
-    #         parity_tab_html += f"""
-    #         <div class="course-insight" data-designer="{c.get('designer', 'Unknown')}" onclick="openCourse('{c['course_name']}')">
-    #             <div style="margin-top: 0; color: var(--accent); width: 75%; font-size: 1.17rem; font-weight: 600;">{course_context_html}</div>
-    #             <span class="parity-badge" style="position: absolute; top: 1.5rem; right: 1.5rem;">{actionable} gap{'s' if actionable != 1 else ''}</span>
-    #             {generate_en_pt_parity_html(parity, compact=True)}
-    #         </div>
-    #         """
-    # else:
-    #     parity_tab_html = (
-    #         "<h2>EN/PT Parity Gaps</h2>"
-    #         "<p style='color: var(--text-muted);'>No EN/PT parity gaps were detected for courses in this report.</p>"
-    #     )
-    # parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">EN/PT Parity</button>'
-    # parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
+    # -----------------------------------------
+    # TAB: LANGUAGE PARITY AUDIT (EN canon vs PT)
+    # -----------------------------------------
+    parity_pair_entries = {}
+    for c in courses_data:
+        parity = c.get("en_pt_parity")
+        if not parity:
+            continue
+        if parity.get("matching_mode") not in {"translation_id", "mixed"}:
+            continue
+        en_code = parity.get("en_code") or str(c.get("course_name", "")).removesuffix("-PT")
+        designer_val = c.get("designer", "Unknown")
+        is_en_row = not str(c.get("course_name", "")).endswith("-PT")
+        if en_code not in parity_pair_entries:
+            parity_pair_entries[en_code] = {
+                "course": c,
+                "parity": parity,
+                "designers": {designer_val},
+                "has_en_row": is_en_row,
+            }
+        else:
+            parity_pair_entries[en_code]["designers"].add(designer_val)
+            if is_en_row and not parity_pair_entries[en_code]["has_en_row"]:
+                parity_pair_entries[en_code]["course"] = c
+                parity_pair_entries[en_code]["parity"] = parity
+                parity_pair_entries[en_code]["has_en_row"] = True
+
+    sorted_parity_pairs = sorted(
+        parity_pair_entries.values(),
+        key=lambda entry: (
+            -int(((entry["parity"].get("stats") or {}).get("high_findings")) or 0),
+            -int(((entry["parity"].get("stats") or {}).get("actionable_findings")) or 0),
+            str(entry["parity"].get("en_code") or entry["course"].get("course_name", "")),
+        ),
+    )
+
+    total_parity_pairs = len(sorted_parity_pairs)
+    total_parity_gaps = sum(
+        int(((e["parity"].get("stats") or {}).get("actionable_findings")) or 0)
+        for e in sorted_parity_pairs
+    )
+    total_parity_high = sum(
+        int(((e["parity"].get("stats") or {}).get("high_findings")) or 0)
+        for e in sorted_parity_pairs
+    )
+    total_parity_aligned = sum(
+        1 for e in sorted_parity_pairs
+        if int(((e["parity"].get("stats") or {}).get("actionable_findings")) or 0) == 0
+    )
+
+    parity_cards_html = ""
+    for entry in sorted_parity_pairs:
+        c = entry["course"]
+        parity = entry["parity"]
+        stats = parity.get("stats") or {}
+        actionable = int(stats.get("actionable_findings") or 0)
+        high_cnt = int(stats.get("high_findings") or 0)
+        med_cnt = int(stats.get("medium_findings") or 0)
+        matching_mode = str(parity.get("matching_mode") or "legacy_heuristic")
+        en_code = html.escape(str(parity.get("en_code") or c.get("course_name", "")))
+        pt_code = html.escape(str(parity.get("pt_code") or f"{en_code}-PT"))
+        designers_sorted = sorted(d for d in entry["designers"] if d)
+        primary_designer = html.escape(c.get("designer", "Unknown"))
+        designers_attr = html.escape("|".join(designers_sorted) or "Unknown", quote=True)
+
+        if high_cnt > 0:
+            sev_state = "high"
+            badge_cls = "parity-high"
+            badge_label = f"{actionable} gap{'s' if actionable != 1 else ''}"
+        elif actionable > 0:
+            sev_state = "medium"
+            badge_cls = "parity-medium"
+            badge_label = f"{actionable} gap{'s' if actionable != 1 else ''}"
+        else:
+            sev_state = "aligned"
+            badge_cls = "parity-aligned"
+            badge_label = "Aligned"
+
+        mode_badge = parity_matching_mode_badge(matching_mode)
+        ai_badge = (
+            "<span class='parity-mode-badge mode-ai'>Gemini QA</span>"
+            if parity.get("ai_qa_enabled")
+            else ""
+        )
+        safe_course_name = html.escape(str(c.get("course_name", "")), quote=True)
+        parity_detail_html = generate_en_pt_parity_html(parity, compact=False)
+
+        parity_cards_html += f"""
+        <div class="accordion parity-course-card" data-designer="{primary_designer}" data-designers="{designers_attr}" data-parity-gaps="{actionable}" data-parity-high="{high_cnt}" data-parity-mode="{html.escape(matching_mode, quote=True)}" data-parity-severity="{sev_state}">
+            <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
+                <div class="course-context">
+                    <div class="course-title-row">
+                        <span class="course-name">{en_code} &rarr; {pt_code}</span>
+                    </div>
+                </div>
+                <div class="course-header-meta">
+                    {ai_badge}
+                    {mode_badge}
+                    <span class="parity-badge {badge_cls}">{badge_label}</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+            </div>
+            <div class="accordion-content">
+                {parity_detail_html}
+                <div class="parity-card-actions">
+                    <button type="button" class="parity-open-course-btn" onclick="openCourse('{safe_course_name}')">View in Detailed Changes &rarr;</button>
+                </div>
+            </div>
+        </div>
+        """
+
+    empty_display = "none" if sorted_parity_pairs else "block"
+    parity_tab_html = f"""
+    <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">English (EN) is canonical. Only EN/PT course pairs containing TranslationIDs are audited here.</span></h2>
+    <div class="parity-summary-grid">
+        <div class="parity-metric-card">
+            <div class="parity-metric-value" id="metric-parity-pairs">{total_parity_pairs}</div>
+            <div class="parity-metric-label">Course Pairs Audited</div>
+        </div>
+        <div class="parity-metric-card">
+            <div class="parity-metric-value" id="metric-parity-gaps-total">{total_parity_gaps}</div>
+            <div class="parity-metric-label">Total Actionable Gaps</div>
+        </div>
+        <div class="parity-metric-card">
+            <div class="parity-metric-value parity-metric-danger" id="metric-parity-high">{total_parity_high}</div>
+            <div class="parity-metric-label">High-Priority Gaps</div>
+        </div>
+        <div class="parity-metric-card">
+            <div class="parity-metric-value parity-metric-teal" id="metric-parity-aligned">{total_parity_aligned}</div>
+            <div class="parity-metric-label">Aligned Pairs</div>
+        </div>
+    </div>
+    {parity_cards_html}
+    <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
+        No EN/PT course pairs with TranslationIDs were found for the current filter.
+    </div>
+    """
+    parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">Language Parity Audit</button>'
+    parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
 
     dashboard_html += """
     <h2 style='margin-top: 3rem;'>Changes by Category</h2>

@@ -2,8 +2,10 @@
 EN (canon) vs PT course parity comparison.
 
 English is authoritative. Portuguese should mirror EN pages, quizzes,
-assignments, and assessment question coverage. Canvas IDs differ across
-languages, so matching is by normalized titles / structural keys.
+assignments, discussions, syllabus, and assessment question coverage.
+Items are matched primarily by their shared TranslationID when present,
+falling back to normalized titles / structural keys for legacy courses
+that do not yet include TranslationIDs.
 """
 
 from __future__ import annotations
@@ -13,16 +15,22 @@ import os
 import re
 import unicodedata
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 
 WEEK_RE = re.compile(r"\b(?:W|S)(\d{1,2})\b", re.I)
 LESSON_RE = re.compile(r"\b(?:Lesson|Li[cç][aã]o|L)[\s\-]*(\d{1,2})\b", re.I)
 UNIT_RE = re.compile(r"\b(?:Unit|Unidade)\s*(\d{1,2})\b", re.I)
 QNUM_RE = re.compile(r"\bQ\s*(\d{1,3})\b", re.I)
+TRANSLATION_ID_RE = re.compile(
+    r"TranslationID\s*:\s*([A-Za-z0-9][A-Za-z0-9\-_]*)",
+    re.I,
+)
 
-# Shared EN/PT page slug pairs observed in MATH108X (extend per course later).
+# Shared EN/PT page slug pairs observed in MATH108X (legacy fallback when
+# TranslationIDs are not yet present in a course pair).
 KNOWN_PAGE_PAIRS = {
     "setup-notes-and-course-settings": "setup-notes-and-course-settings",
     "w01-vocabulary": "s01-vocabulario",
@@ -56,16 +64,67 @@ def slug_from_filename(filename: str) -> str:
     return os.path.splitext(os.path.basename(filename))[0]
 
 
+def extract_translation_id(text: str) -> str:
+    """Extract the canonical TranslationID from HTML or XML content."""
+    if not text:
+        return ""
+    unescaped = html_lib.unescape(text)
+    match = TRANSLATION_ID_RE.search(unescaped)
+    return match.group(1).strip() if match else ""
+
+
+def extract_html_structure(content: str) -> dict:
+    """Extract language-agnostic structural metrics from an HTML document."""
+    if not content:
+        return {
+            "heading_count": 0,
+            "link_count": 0,
+            "image_count": 0,
+            "iframe_count": 0,
+            "table_count": 0,
+            "word_count": 0,
+        }
+    body_match = re.search(r"<body[^>]*>(.*?)</body>", content, re.I | re.S)
+    body = body_match.group(1) if body_match else content
+    body_no_tid = re.sub(
+        r"<p[^>]*>\s*TranslationID\s*:.*?</p>",
+        " ",
+        body,
+        flags=re.I | re.S,
+    )
+    body_no_tid = TRANSLATION_ID_RE.sub(" ", body_no_tid)
+    body_no_script = re.sub(
+        r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>",
+        " ",
+        body_no_tid,
+        flags=re.I | re.S,
+    )
+    visible_text = html_lib.unescape(re.sub(r"<[^>]+>", " ", body_no_script))
+    words = visible_text.split()
+    return {
+        "heading_count": len(re.findall(r"<h[1-6]\b", body_no_tid, re.I)),
+        "link_count": len(re.findall(r"<a\b[^>]*\bhref\s*=", body_no_tid, re.I)),
+        "image_count": len(re.findall(r"<img\b", body_no_tid, re.I)),
+        "iframe_count": len(re.findall(r"<iframe\b", body_no_tid, re.I)),
+        "table_count": len(re.findall(r"<table\b", body_no_tid, re.I)),
+        "word_count": len(words),
+    }
+
+
+def extract_html_title_from_text(content: str, fallback: str) -> str:
+    match = re.search(r"<title[^>]*>(.*?)</title>", content or "", re.I | re.S)
+    if match and match.group(1).strip():
+        return html_lib.unescape(re.sub(r"\s+", " ", match.group(1)).strip())
+    return fallback
+
+
 def extract_html_title(path: str) -> str:
     try:
         with open(path, encoding="utf-8", errors="ignore") as handle:
             content = handle.read(20000)
     except OSError:
         return slug_from_filename(path)
-    match = re.search(r"<title[^>]*>(.*?)</title>", content, re.I | re.S)
-    if match and match.group(1).strip():
-        return re.sub(r"\s+", " ", match.group(1)).strip()
-    return slug_from_filename(path)
+    return extract_html_title_from_text(content, slug_from_filename(path))
 
 
 def classify_assessment_role(title: str) -> str:
@@ -259,6 +318,8 @@ class ResourceItem:
     fingerprint: tuple = field(default_factory=tuple)
     answer_keys: tuple = field(default_factory=tuple)
     structure_key: tuple = field(default_factory=tuple)
+    translation_id: str = ""
+    structure_metrics: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -268,6 +329,7 @@ class ParityFinding:
     en_title: str
     pt_title: str
     message: str
+    translation_id: str = ""
 
 
 @dataclass
@@ -278,6 +340,9 @@ class ParityReport:
     pt_snapshot: str
     findings: list
     stats: dict
+    page_rows: list = field(default_factory=list)
+    matching_mode: str = "legacy_heuristic"
+    ai_qa_enabled: bool = False
 
 
 def latest_extracted_dir(course_dir: str) -> Optional[str]:
@@ -303,7 +368,14 @@ def load_pages(snapshot_dir: str) -> list:
         if not name.endswith(".html"):
             continue
         path = os.path.join(wiki, name)
-        title = extract_html_title(path)
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                content = handle.read()
+        except OSError:
+            content = ""
+        title = extract_html_title_from_text(content, slug_from_filename(name))
+        tid = extract_translation_id(content)
+        metrics = extract_html_structure(content)
         items.append(
             ResourceItem(
                 kind="page",
@@ -311,6 +383,69 @@ def load_pages(snapshot_dir: str) -> list:
                 path=path,
                 file_id=slug_from_filename(name),
                 structure_key=(slug_from_filename(name),),
+                translation_id=tid,
+                structure_metrics=metrics,
+            )
+        )
+    return items
+
+
+def load_syllabus(snapshot_dir: str) -> list:
+    syllabus_path = os.path.join(snapshot_dir, "course_settings", "syllabus.html")
+    if not os.path.isfile(syllabus_path):
+        return []
+    try:
+        with open(syllabus_path, encoding="utf-8", errors="ignore") as handle:
+            content = handle.read()
+    except OSError:
+        return []
+    tid = extract_translation_id(content)
+    if not tid:
+        return []
+    title = extract_html_title_from_text(content, "Syllabus")
+    return [
+        ResourceItem(
+            kind="syllabus",
+            title=title,
+            path=syllabus_path,
+            file_id="syllabus",
+            structure_key=("syllabus",),
+            translation_id=tid,
+            structure_metrics=extract_html_structure(content),
+        )
+    ]
+
+
+def load_discussions(snapshot_dir: str) -> list:
+    items = []
+    if not os.path.isdir(snapshot_dir):
+        return items
+    for name in sorted(os.listdir(snapshot_dir)):
+        if not name.endswith(".xml") or name == "imsmanifest.xml":
+            continue
+        path = os.path.join(snapshot_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        if "<topic" not in text:
+            continue
+        tid = extract_translation_id(text)
+        if not tid:
+            continue
+        title_match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
+        title = html_lib.unescape(title_match.group(1).strip()) if title_match else slug_from_filename(name)
+        items.append(
+            ResourceItem(
+                kind="discussion",
+                title=title,
+                path=path,
+                file_id=slug_from_filename(name),
+                structure_key=assessment_structure_key(title),
+                translation_id=tid,
             )
         )
     return items
@@ -318,6 +453,8 @@ def load_pages(snapshot_dir: str) -> list:
 
 def load_quizzes(snapshot_dir: str) -> list:
     items = []
+    if not os.path.isdir(snapshot_dir):
+        return items
     for name in sorted(os.listdir(snapshot_dir)):
         meta = os.path.join(snapshot_dir, name, "assessment_meta.xml")
         if not os.path.isfile(meta):
@@ -325,13 +462,16 @@ def load_quizzes(snapshot_dir: str) -> list:
         with open(meta, encoding="utf-8", errors="ignore") as handle:
             text = handle.read()
         match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
-        title = match.group(1).strip() if match else name
+        title = html_lib.unescape(match.group(1).strip()) if match else name
+        tid = extract_translation_id(text)
         qti_path = os.path.join(snapshot_dir, "non_cc_assessments", f"{name}.xml.qti")
         refs = []
         if os.path.isfile(qti_path):
             with open(qti_path, encoding="utf-8", errors="ignore") as handle:
                 qti = handle.read()
             refs = re.findall(r"<sourcebank_ref>(.*?)</sourcebank_ref>", qti)
+            if not tid:
+                tid = extract_translation_id(qti)
         items.append(
             ResourceItem(
                 kind="quiz",
@@ -340,6 +480,7 @@ def load_quizzes(snapshot_dir: str) -> list:
                 file_id=name,
                 sourcebank_refs=refs,
                 structure_key=assessment_structure_key(title),
+                translation_id=tid,
             )
         )
     return items
@@ -347,16 +488,36 @@ def load_quizzes(snapshot_dir: str) -> list:
 
 def load_assignments(snapshot_dir: str) -> list:
     items = []
+    if not os.path.isdir(snapshot_dir):
+        return items
     for name in sorted(os.listdir(snapshot_dir)):
-        settings = os.path.join(snapshot_dir, name, "assignment_settings.xml")
+        item_dir = os.path.join(snapshot_dir, name)
+        settings = os.path.join(item_dir, "assignment_settings.xml")
         if not os.path.isfile(settings):
             continue
         with open(settings, encoding="utf-8", errors="ignore") as handle:
             text = handle.read()
         match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
-        title = match.group(1).strip() if match else name
+        title = html_lib.unescape(match.group(1).strip()) if match else name
         if "do not publish" in title.lower() or "quality assurance" in title.lower():
             continue
+        tid = extract_translation_id(text)
+        metrics = {}
+        # Canvas IMSCC exports store assignment body HTML alongside assignment_settings.xml
+        if os.path.isdir(item_dir):
+            for child in sorted(os.listdir(item_dir)):
+                if child.endswith(".html"):
+                    html_path = os.path.join(item_dir, child)
+                    try:
+                        with open(html_path, encoding="utf-8", errors="ignore") as h_file:
+                            html_content = h_file.read()
+                    except OSError:
+                        continue
+                    if not tid:
+                        tid = extract_translation_id(html_content)
+                    if not metrics:
+                        metrics = extract_html_structure(html_content)
+                    break
         items.append(
             ResourceItem(
                 kind="assignment",
@@ -364,6 +525,8 @@ def load_assignments(snapshot_dir: str) -> list:
                 path=settings,
                 file_id=name,
                 structure_key=assessment_structure_key(title),
+                translation_id=tid,
+                structure_metrics=metrics,
             )
         )
     return items
@@ -387,7 +550,8 @@ def load_question_banks(snapshot_dir: str) -> list:
             text,
             re.I | re.S,
         )
-        title = title_match.group(1).strip() if title_match else name
+        title = html_lib.unescape(title_match.group(1).strip()) if title_match else name
+        tid = extract_translation_id(text)
         qtypes = [
             q.strip()
             for q in re.findall(
@@ -409,22 +573,90 @@ def load_question_banks(snapshot_dir: str) -> list:
                 fingerprint=numeric_fingerprint(text),
                 answer_keys=extract_answer_keys(text),
                 structure_key=bank_structure_key(title),
+                translation_id=tid,
             )
         )
     return items
 
 
-def pair_by_structure(en_items: list, pt_items: list) -> tuple:
-    """Greedy 1:1 pairing by structure_key, then leftover unmatched."""
-    pt_by_key = defaultdict(list)
+def pair_by_translation_id(en_items: list, pt_items: list) -> dict:
+    """
+    Deterministic primary pairing using canonical TranslationID.
+
+    Returns a dictionary containing:
+      - matched: list of (en_item, pt_item) pairs matched by TranslationID
+      - missing_en: EN items that have a TranslationID absent from PT
+      - extra_pt: PT items that have a TranslationID absent from EN
+      - en_without_tid: EN items lacking a TranslationID
+      - pt_without_tid: PT items lacking a TranslationID
+      - duplicate_en: dict[tid -> list[ResourceItem]] for duplicate EN IDs
+      - duplicate_pt: dict[tid -> list[ResourceItem]] for duplicate PT IDs
+    """
+    en_by_tid = defaultdict(list)
+    pt_by_tid = defaultdict(list)
+    en_without_tid = []
+    pt_without_tid = []
+
+    for item in en_items:
+        if item.translation_id:
+            en_by_tid[item.translation_id].append(item)
+        else:
+            en_without_tid.append(item)
+
     for item in pt_items:
-        pt_by_key[item.structure_key].append(item)
+        if item.translation_id:
+            pt_by_tid[item.translation_id].append(item)
+        else:
+            pt_without_tid.append(item)
+
+    duplicate_en = {tid: grp for tid, grp in en_by_tid.items() if len(grp) > 1}
+    duplicate_pt = {tid: grp for tid, grp in pt_by_tid.items() if len(grp) > 1}
 
     matched = []
-    unmatched_en = []
+    missing_en = []
+    extra_pt = []
+
+    for tid, en_grp in en_by_tid.items():
+        pt_grp = pt_by_tid.get(tid, [])
+        pair_count = min(len(en_grp), len(pt_grp))
+        for idx in range(pair_count):
+            matched.append((en_grp[idx], pt_grp[idx]))
+        if len(en_grp) > pair_count:
+            missing_en.extend(en_grp[pair_count:])
+
+    for tid, pt_grp in pt_by_tid.items():
+        en_grp = en_by_tid.get(tid, [])
+        if len(pt_grp) > len(en_grp):
+            extra_pt.extend(pt_grp[len(en_grp):])
+
+    return {
+        "matched": matched,
+        "missing_en": missing_en,
+        "extra_pt": extra_pt,
+        "en_without_tid": en_without_tid,
+        "pt_without_tid": pt_without_tid,
+        "duplicate_en": duplicate_en,
+        "duplicate_pt": duplicate_pt,
+    }
+
+
+def pair_by_structure(en_items: list, pt_items: list) -> tuple:
+    """Greedy 1:1 pairing by TranslationID first, then structure_key fallback."""
+    tid_res = pair_by_translation_id(en_items, pt_items)
+    matched = list(tid_res["matched"])
+    unmatched_en = list(tid_res["missing_en"])
+    unmatched_pt = list(tid_res["extra_pt"])
+
+    rem_en = tid_res["en_without_tid"]
+    rem_pt = tid_res["pt_without_tid"]
+
+    pt_by_key = defaultdict(list)
+    for item in rem_pt:
+        pt_by_key[item.structure_key].append(item)
+
     used_pt = set()
 
-    for en in en_items:
+    for en in rem_en:
         candidates = [
             p for p in pt_by_key.get(en.structure_key, []) if id(p) not in used_pt
         ]
@@ -442,41 +674,58 @@ def pair_by_structure(en_items: list, pt_items: list) -> tuple:
         else:
             unmatched_en.append(en)
 
-    unmatched_pt = [p for p in pt_items if id(p) not in used_pt]
+    unmatched_pt.extend(p for p in rem_pt if id(p) not in used_pt)
     return matched, unmatched_en, unmatched_pt
 
 
 def pair_pages(en_pages: list, pt_pages: list) -> tuple:
-    pt_by_slug = {p.file_id: p for p in pt_pages}
-    matched = []
-    unmatched_en = []
+    """
+    Pair EN and PT pages primarily by TranslationID, falling back to
+    KNOWN_PAGE_PAIRS / identical filename slugs for pages without IDs.
+    """
+    tid_res = pair_by_translation_id(en_pages, pt_pages)
+    matched = list(tid_res["matched"])
+    unmatched_en = list(tid_res["missing_en"])
+    unmatched_pt = list(tid_res["extra_pt"])
+
+    rem_en = tid_res["en_without_tid"]
+    rem_pt = tid_res["pt_without_tid"]
+
+    pt_by_slug = {p.file_id: p for p in rem_pt}
     used = set()
 
-    for en in en_pages:
+    for en in rem_en:
         pt_slug = KNOWN_PAGE_PAIRS.get(en.file_id)
-        if pt_slug and pt_slug in pt_by_slug:
+        if pt_slug and pt_slug in pt_by_slug and pt_slug not in used:
             matched.append((en, pt_by_slug[pt_slug]))
             used.add(pt_slug)
             continue
-        if en.file_id in pt_by_slug:
+        if en.file_id in pt_by_slug and en.file_id not in used:
             matched.append((en, pt_by_slug[en.file_id]))
             used.add(en.file_id)
             continue
         unmatched_en.append(en)
 
-    unmatched_pt = [p for p in pt_pages if p.file_id not in used]
+    unmatched_pt.extend(p for p in rem_pt if p.file_id not in used)
     return matched, unmatched_en, unmatched_pt
 
 
 def pair_question_banks(en_banks: list, pt_banks: list) -> tuple:
     """
-    MATH108X challenge:
-    EN often stores one variant/question per bank; PT may consolidate.
-    Match first by structure key (role/lesson/unit/Q#), then by numeric fingerprint.
+    Match question banks by TranslationID first, then by structure key
+    (role/lesson/unit/Q#), then by numeric fingerprint.
     """
-    matched, unmatched_en, unmatched_pt = pair_by_structure(en_banks, pt_banks)
+    tid_res = pair_by_translation_id(en_banks, pt_banks)
+    matched = list(tid_res["matched"])
+    missing_with_tid = list(tid_res["missing_en"])
+    extra_with_tid = list(tid_res["extra_pt"])
 
-    still_unmatched_en = []
+    struct_matched, unmatched_en, unmatched_pt = pair_by_structure(
+        tid_res["en_without_tid"], tid_res["pt_without_tid"]
+    )
+    matched.extend(struct_matched)
+
+    still_unmatched_en = list(missing_with_tid)
     pt_pool = list(unmatched_pt)
     for en in unmatched_en:
         if not en.fingerprint:
@@ -502,7 +751,7 @@ def pair_question_banks(en_banks: list, pt_banks: list) -> tuple:
         else:
             still_unmatched_en.append(en)
 
-    return matched, still_unmatched_en, pt_pool
+    return matched, still_unmatched_en, extra_with_tid + pt_pool
 
 
 def _bank_consolidation_note(en_code: str) -> str:
@@ -516,11 +765,185 @@ def _bank_consolidation_note(en_code: str) -> str:
     return ""
 
 
-def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot: str) -> ParityReport:
+def _check_html_structural_drift(en: ResourceItem, pt: ResourceItem, category: str) -> list:
+    """Compare language-agnostic HTML structure between a matched EN/PT pair."""
+    en_m = en.structure_metrics or {}
+    pt_m = pt.structure_metrics or {}
+    if not en_m or not pt_m:
+        return []
+
+    tid = en.translation_id or pt.translation_id
+    drift_findings = []
+
+    en_iframes = int(en_m.get("iframe_count", 0))
+    pt_iframes = int(pt_m.get("iframe_count", 0))
+    if en_iframes != pt_iframes:
+        drift_findings.append(
+            ParityFinding(
+                "high",
+                category,
+                en.title,
+                pt.title,
+                f"Embedded media/iframe count differs (EN {en_iframes} vs PT {pt_iframes}).",
+                translation_id=tid,
+            )
+        )
+
+    en_headings = int(en_m.get("heading_count", 0))
+    pt_headings = int(pt_m.get("heading_count", 0))
+    if en_headings != pt_headings:
+        drift_findings.append(
+            ParityFinding(
+                "medium",
+                category,
+                en.title,
+                pt.title,
+                f"Section heading count differs (EN {en_headings} vs PT {pt_headings}). Check for missing or extra sections.",
+                translation_id=tid,
+            )
+        )
+
+    en_links = int(en_m.get("link_count", 0))
+    pt_links = int(pt_m.get("link_count", 0))
+    if en_links != pt_links:
+        drift_findings.append(
+            ParityFinding(
+                "medium",
+                category,
+                en.title,
+                pt.title,
+                f"Link count differs (EN {en_links} vs PT {pt_links}).",
+                translation_id=tid,
+            )
+        )
+
+    en_tables = int(en_m.get("table_count", 0))
+    pt_tables = int(pt_m.get("table_count", 0))
+    if en_tables != pt_tables:
+        drift_findings.append(
+            ParityFinding(
+                "medium",
+                category,
+                en.title,
+                pt.title,
+                f"Table count differs (EN {en_tables} vs PT {pt_tables}).",
+                translation_id=tid,
+            )
+        )
+
+    en_imgs = int(en_m.get("image_count", 0))
+    pt_imgs = int(pt_m.get("image_count", 0))
+    if en_imgs != pt_imgs:
+        drift_findings.append(
+            ParityFinding(
+                "low",
+                category,
+                en.title,
+                pt.title,
+                f"Image count differs (EN {en_imgs} vs PT {pt_imgs}).",
+                translation_id=tid,
+            )
+        )
+
+    return drift_findings
+
+
+def _emit_duplicate_id_findings(findings: list, category: str, tid_res: dict) -> None:
+    for tid, group in tid_res["duplicate_en"].items():
+        titles = ", ".join(item.title for item in group[:3])
+        findings.append(
+            ParityFinding(
+                "medium",
+                category,
+                titles,
+                "",
+                f"Duplicate TranslationID {tid} found on {len(group)} EN items.",
+                translation_id=tid,
+            )
+        )
+    for tid, group in tid_res["duplicate_pt"].items():
+        titles = ", ".join(item.title for item in group[:3])
+        findings.append(
+            ParityFinding(
+                "medium",
+                category,
+                "",
+                titles,
+                f"Duplicate TranslationID {tid} found on {len(group)} PT items.",
+                translation_id=tid,
+            )
+        )
+
+
+def _read_text_file(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def _discrepancy_severity(discrepancy_type: str) -> str:
+    if discrepancy_type in {"Missing", "Different Content"}:
+        return "high"
+    return "medium"
+
+
+def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> dict:
+    """
+    Run Gemini Localization QA across matched (en, pt) HTML page pairs concurrently.
+    Returns a mapping from pair index -> QA result dict.
+    """
+    if not pairs:
+        return {}
+    if ai_auditor is None:
+        from ai_summarizer import audit_page_localization_parity
+        ai_auditor = audit_page_localization_parity
+
+    def _audit_one(idx_pair):
+        idx, (en, pt) = idx_pair
+        tid = en.translation_id or pt.translation_id
+        en_html = _read_text_file(en.path)
+        pt_html = _read_text_file(pt.path)
+        res = ai_auditor(
+            en_html=en_html,
+            pt_html=pt_html,
+            en_title=en.title,
+            pt_title=pt.title,
+            translation_id=tid,
+        )
+        return idx, res
+
+    results = {}
+    max_workers = min(4, len(pairs))
+    if max_workers <= 1:
+        for item in enumerate(pairs):
+            idx, res = _audit_one(item)
+            results[idx] = res
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for idx, res in executor.map(_audit_one, enumerate(pairs)):
+                results[idx] = res
+    return results
+
+
+def compare_snapshots(
+    en_code: str,
+    en_snapshot: str,
+    pt_code: str,
+    pt_snapshot: str,
+    use_ai: bool = False,
+    ai_auditor: Optional[Callable] = None,
+) -> ParityReport:
     findings = []
+    page_rows = []
 
     en_pages = load_pages(en_snapshot)
     pt_pages = load_pages(pt_snapshot)
+    en_syllabus = load_syllabus(en_snapshot)
+    pt_syllabus = load_syllabus(pt_snapshot)
+    en_discussions = load_discussions(en_snapshot)
+    pt_discussions = load_discussions(pt_snapshot)
     en_quizzes = load_quizzes(en_snapshot)
     pt_quizzes = load_quizzes(pt_snapshot)
     en_assignments = load_assignments(en_snapshot)
@@ -528,54 +951,335 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
     en_banks = load_question_banks(en_snapshot)
     pt_banks = load_question_banks(pt_snapshot)
 
+    # Determine whether this course pair uses TranslationIDs
+    all_en = en_pages + en_syllabus + en_discussions + en_quizzes + en_assignments + en_banks
+    all_pt = pt_pages + pt_syllabus + pt_discussions + pt_quizzes + pt_assignments + pt_banks
+    pages_with_tid_en = sum(1 for p in en_pages if p.translation_id)
+    pages_with_tid_pt = sum(1 for p in pt_pages if p.translation_id)
+    total_with_tid = sum(1 for i in all_en + all_pt if i.translation_id)
+    total_items = len(all_en) + len(all_pt)
+
+    pages_use_tid = (pages_with_tid_en + pages_with_tid_pt) > 0
+    if total_with_tid == 0:
+        matching_mode = "legacy_heuristic"
+    elif total_items > 0 and (pages_with_tid_en == len(en_pages) and pages_with_tid_pt == len(pt_pages)):
+        matching_mode = "translation_id"
+    else:
+        matching_mode = "mixed"
+
+    # --- Pages ---
+    page_tid_res = pair_by_translation_id(en_pages, pt_pages)
+    _emit_duplicate_id_findings(findings, "pages", page_tid_res)
+
+    pages_missing_tid_count = 0
+    if pages_use_tid:
+        for en in page_tid_res["en_without_tid"]:
+            pages_missing_tid_count += 1
+            findings.append(
+                ParityFinding(
+                    "medium",
+                    "pages",
+                    en.title,
+                    "",
+                    f"Canonical EN page is missing a TranslationID (slug: {en.file_id}).",
+                )
+            )
+        for pt in page_tid_res["pt_without_tid"]:
+            pages_missing_tid_count += 1
+            findings.append(
+                ParityFinding(
+                    "medium",
+                    "pages",
+                    "",
+                    pt.title,
+                    f"PT page is missing a TranslationID (slug: {pt.file_id}).",
+                )
+            )
+
     page_matched, page_missing, page_extra = pair_pages(en_pages, pt_pages)
+    structural_drift_count = 0
+
     for en in page_missing:
+        id_note = f"TranslationID: {en.translation_id}" if en.translation_id else f"slug: {en.file_id}"
         findings.append(
             ParityFinding(
                 "high",
                 "pages",
                 en.title,
                 "",
-                f"EN page is missing in PT (slug: {en.file_id}). Course Designers should add the PT equivalent.",
+                f"EN page is missing in PT ({id_note}). Course Designers should add the PT equivalent.",
+                translation_id=en.translation_id,
             )
         )
+        en_m = en.structure_metrics or {}
+        page_rows.append(
+            {
+                "translation_id": en.translation_id,
+                "en_title": en.title,
+                "pt_title": "",
+                "status": "missing_pt",
+                "detail": f"Missing in PT ({id_note})",
+                "en_headings": en_m.get("heading_count", 0),
+                "pt_headings": 0,
+                "en_links": en_m.get("link_count", 0),
+                "pt_links": 0,
+                "en_words": en_m.get("word_count", 0),
+                "pt_words": 0,
+            }
+        )
+
     for pt in page_extra:
+        id_note = f"TranslationID: {pt.translation_id}" if pt.translation_id else f"slug: {pt.file_id}"
         findings.append(
             ParityFinding(
                 "medium",
                 "pages",
                 "",
                 pt.title,
-                f"PT page has no EN counterpart (slug: {pt.file_id}). Verify it is intentional.",
+                f"PT page has no EN counterpart ({id_note}). Verify it is intentional.",
+                translation_id=pt.translation_id,
             )
         )
-    for en, pt in page_matched:
-        findings.append(
-            ParityFinding("info", "pages", en.title, pt.title, "Page pair matched.")
+        pt_m = pt.structure_metrics or {}
+        page_rows.append(
+            {
+                "translation_id": pt.translation_id,
+                "en_title": "",
+                "pt_title": pt.title,
+                "status": "extra_pt",
+                "detail": f"No EN counterpart ({id_note})",
+                "en_headings": 0,
+                "pt_headings": pt_m.get("heading_count", 0),
+                "en_links": 0,
+                "pt_links": pt_m.get("link_count", 0),
+                "en_words": 0,
+                "pt_words": pt_m.get("word_count", 0),
+            }
         )
 
+    ai_page_results = _run_ai_qa_on_pairs(page_matched, ai_auditor=ai_auditor) if use_ai else {}
+    ai_pages_checked = 0
+    ai_discrepancies_total = 0
+
+    for idx, (en, pt) in enumerate(page_matched):
+        tid = en.translation_id or pt.translation_id
+        en_m = en.structure_metrics or {}
+        pt_m = pt.structure_metrics or {}
+        qa = ai_page_results.get(idx) if use_ai else None
+
+        if qa and qa.get("ai_checked"):
+            ai_pages_checked += 1
+            discrepancies = qa.get("discrepancies") or []
+            if discrepancies:
+                ai_discrepancies_total += len(discrepancies)
+                structural_drift_count += len(discrepancies)
+                for disc in discrepancies:
+                    d_type = disc.get("discrepancy_type", "Different Content")
+                    loc = disc.get("location", "Page Content")
+                    desc = disc.get("description", "")
+                    findings.append(
+                        ParityFinding(
+                            _discrepancy_severity(d_type),
+                            "pages",
+                            en.title,
+                            pt.title,
+                            f"[{d_type}] {loc}: {desc}",
+                            translation_id=tid,
+                        )
+                    )
+                detail_msg = qa.get("summary") or f"{len(discrepancies)} localization discrepancy(ies) found."
+                row_status = "drift"
+            else:
+                detail_msg = qa.get("summary") or (
+                    "Comparison complete: The Portuguese translation perfectly matches the English canon."
+                )
+                findings.append(
+                    ParityFinding(
+                        "info",
+                        "pages",
+                        en.title,
+                        pt.title,
+                        detail_msg,
+                        translation_id=tid,
+                    )
+                )
+                row_status = "aligned"
+
+            page_rows.append(
+                {
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "status": row_status,
+                    "detail": detail_msg,
+                    "ai_checked": True,
+                    "discrepancies": discrepancies,
+                    "en_headings": en_m.get("heading_count", 0),
+                    "pt_headings": pt_m.get("heading_count", 0),
+                    "en_links": en_m.get("link_count", 0),
+                    "pt_links": pt_m.get("link_count", 0),
+                    "en_words": en_m.get("word_count", 0),
+                    "pt_words": pt_m.get("word_count", 0),
+                }
+            )
+            continue
+
+        # Fallback when AI QA is disabled or unavailable
+        drift = _check_html_structural_drift(en, pt, "pages")
+        if drift:
+            structural_drift_count += len(drift)
+            findings.extend(drift)
+            detail_msg = " ".join(f.message for f in drift)
+            row_status = "drift"
+        else:
+            match_method = f"TranslationID {tid}" if tid else "slug match"
+            findings.append(
+                ParityFinding(
+                    "info",
+                    "pages",
+                    en.title,
+                    pt.title,
+                    f"Page pair matched ({match_method}).",
+                    translation_id=tid,
+                )
+            )
+            detail_msg = "Aligned"
+            row_status = "aligned"
+
+        page_rows.append(
+            {
+                "translation_id": tid,
+                "en_title": en.title,
+                "pt_title": pt.title,
+                "status": row_status,
+                "detail": detail_msg,
+                "ai_checked": False,
+                "discrepancies": [],
+                "en_headings": en_m.get("heading_count", 0),
+                "pt_headings": pt_m.get("heading_count", 0),
+                "en_links": en_m.get("link_count", 0),
+                "pt_links": pt_m.get("link_count", 0),
+                "en_words": en_m.get("word_count", 0),
+                "pt_words": pt_m.get("word_count", 0),
+            }
+        )
+
+    # Sort page rows: issues first (missing_pt -> drift -> extra_pt -> aligned), then TranslationID / title
+    status_rank = {"missing_pt": 0, "drift": 1, "extra_pt": 2, "aligned": 3}
+    page_rows.sort(
+        key=lambda r: (
+            status_rank.get(r["status"], 9),
+            r["translation_id"] or "ZZZZ",
+            r["en_title"] or r["pt_title"],
+        )
+    )
+
+    # --- Syllabus (when tagged with TranslationID) ---
+    syl_matched, syl_missing, syl_extra = pair_by_structure(en_syllabus, pt_syllabus)
+    for en in syl_missing:
+        findings.append(
+            ParityFinding(
+                "high",
+                "syllabus",
+                en.title,
+                "",
+                f"EN syllabus is missing in PT (TranslationID: {en.translation_id}).",
+                translation_id=en.translation_id,
+            )
+        )
+    for pt in syl_extra:
+        findings.append(
+            ParityFinding(
+                "medium",
+                "syllabus",
+                "",
+                pt.title,
+                f"PT syllabus has no EN counterpart (TranslationID: {pt.translation_id}).",
+                translation_id=pt.translation_id,
+            )
+        )
+    for en, pt in syl_matched:
+        tid = en.translation_id or pt.translation_id
+        drift = _check_html_structural_drift(en, pt, "syllabus")
+        if drift:
+            structural_drift_count += len(drift)
+            findings.extend(drift)
+        else:
+            findings.append(
+                ParityFinding(
+                    "info",
+                    "syllabus",
+                    en.title,
+                    pt.title,
+                    "Syllabus pair matched.",
+                    translation_id=tid,
+                )
+            )
+
+    # --- Discussions (when tagged with TranslationID) ---
+    disc_matched, disc_missing, disc_extra = pair_by_structure(en_discussions, pt_discussions)
+    for en in disc_missing:
+        findings.append(
+            ParityFinding(
+                "high",
+                "discussions",
+                en.title,
+                "",
+                f"EN discussion is missing in PT (TranslationID: {en.translation_id}).",
+                translation_id=en.translation_id,
+            )
+        )
+    for pt in disc_extra:
+        findings.append(
+            ParityFinding(
+                "medium",
+                "discussions",
+                "",
+                pt.title,
+                f"PT discussion has no EN counterpart (TranslationID: {pt.translation_id}).",
+                translation_id=pt.translation_id,
+            )
+        )
+    for en, pt in disc_matched:
+        findings.append(
+            ParityFinding(
+                "info",
+                "discussions",
+                en.title,
+                pt.title,
+                "Discussion pair matched.",
+                translation_id=en.translation_id or pt.translation_id,
+            )
+        )
+
+    # --- Quizzes ---
     quiz_matched, quiz_missing, quiz_extra = pair_by_structure(en_quizzes, pt_quizzes)
     for en in quiz_missing:
+        id_note = f" (TranslationID: {en.translation_id})" if en.translation_id else ""
         findings.append(
             ParityFinding(
                 "high",
                 "quizzes",
                 en.title,
                 "",
-                "EN quiz/assessment has no structural PT match. Course Designers should mirror this quiz in PT.",
+                f"EN quiz/assessment has no PT match{id_note}. Course Designers should mirror this quiz in PT.",
+                translation_id=en.translation_id,
             )
         )
     for pt in quiz_extra:
+        id_note = f" (TranslationID: {pt.translation_id})" if pt.translation_id else ""
         findings.append(
             ParityFinding(
                 "medium",
                 "quizzes",
                 "",
                 pt.title,
-                "PT quiz/assessment has no structural EN match.",
+                f"PT quiz/assessment has no EN match{id_note}.",
+                translation_id=pt.translation_id,
             )
         )
     for en, pt in quiz_matched:
+        tid = en.translation_id or pt.translation_id
         en_refs = len(en.sourcebank_refs)
         pt_refs = len(pt.sourcebank_refs)
         if en_refs and pt_refs and en_refs != pt_refs:
@@ -586,6 +1290,7 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                     en.title,
                     pt.title,
                     f"Matched quizzes differ in linked question-bank draws (EN {en_refs} vs PT {pt_refs}).",
+                    translation_id=tid,
                 )
             )
         else:
@@ -595,41 +1300,54 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                     "quizzes",
                     en.title,
                     pt.title,
-                    "Quiz pair matched structurally.",
+                    f"Quiz pair matched ({f'TranslationID {tid}' if tid else 'structurally'}).",
+                    translation_id=tid,
                 )
             )
 
+    # --- Assignments ---
     asg_matched, asg_missing, asg_extra = pair_by_structure(en_assignments, pt_assignments)
     for en in asg_missing:
+        id_note = f" (TranslationID: {en.translation_id})" if en.translation_id else ""
         findings.append(
             ParityFinding(
                 "high",
                 "assignments",
                 en.title,
                 "",
-                "EN assignment is missing a PT counterpart.",
+                f"EN assignment is missing a PT counterpart{id_note}.",
+                translation_id=en.translation_id,
             )
         )
     for pt in asg_extra:
+        id_note = f" (TranslationID: {pt.translation_id})" if pt.translation_id else ""
         findings.append(
             ParityFinding(
                 "medium",
                 "assignments",
                 "",
                 pt.title,
-                "PT assignment has no EN counterpart.",
+                f"PT assignment has no EN counterpart{id_note}.",
+                translation_id=pt.translation_id,
             )
         )
     for en, pt in asg_matched:
         findings.append(
             ParityFinding(
-                "info", "assignments", en.title, pt.title, "Assignment pair matched."
+                "info",
+                "assignments",
+                en.title,
+                pt.title,
+                "Assignment pair matched.",
+                translation_id=en.translation_id or pt.translation_id,
             )
         )
 
+    # --- Question Banks ---
     consolidation_note = _bank_consolidation_note(en_code)
     bank_matched, bank_missing, bank_extra = pair_question_banks(en_banks, pt_banks)
     for en in bank_missing:
+        id_note = f" TranslationID: {en.translation_id};" if en.translation_id else ""
         findings.append(
             ParityFinding(
                 "high",
@@ -638,22 +1356,26 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                 "",
                 (
                     f"EN question bank unmatched in PT "
-                    f"({en.item_count} item(s); types={', '.join(en.question_types[:3]) or 'unknown'})."
+                    f"({id_note} {en.item_count} item(s); types={', '.join(en.question_types[:3]) or 'unknown'})."
                     f"{consolidation_note}"
-                ),
+                ).replace("( ", "("),
+                translation_id=en.translation_id,
             )
         )
     for pt in bank_extra:
+        id_note = f"TranslationID: {pt.translation_id}; " if pt.translation_id else ""
         findings.append(
             ParityFinding(
                 "low",
                 "question_banks",
                 "",
                 pt.title,
-                f"PT question bank unmatched to EN ({pt.item_count} item(s)).",
+                f"PT question bank unmatched to EN ({id_note}{pt.item_count} item(s)).",
+                translation_id=pt.translation_id,
             )
         )
     for en, pt in bank_matched:
+        tid = en.translation_id or pt.translation_id
         ok, detail = answer_keys_compatible(en.answer_keys, pt.answer_keys)
         if not ok:
             findings.append(
@@ -663,6 +1385,7 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                     en.title,
                     pt.title,
                     f"Matched banks differ in answer keys: {detail}",
+                    translation_id=tid,
                 )
             )
         elif en.item_count != pt.item_count:
@@ -673,6 +1396,7 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                     en.title,
                     pt.title,
                     f"Bank pair matched but item counts differ (EN {en.item_count} vs PT {pt.item_count}). {detail}",
+                    translation_id=tid,
                 )
             )
         else:
@@ -683,6 +1407,7 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
                     en.title,
                     pt.title,
                     f"Question bank pair matched. {detail}",
+                    translation_id=tid,
                 )
             )
 
@@ -692,6 +1417,18 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
         "pages_pt": len(pt_pages),
         "pages_matched": len(page_matched),
         "pages_missing_in_pt": len(page_missing),
+        "pages_extra_in_pt": len(page_extra),
+        "pages_with_translation_id_en": pages_with_tid_en,
+        "pages_with_translation_id_pt": pages_with_tid_pt,
+        "pages_missing_translation_id": pages_missing_tid_count,
+        "syllabus_en": len(en_syllabus),
+        "syllabus_pt": len(pt_syllabus),
+        "syllabus_matched": len(syl_matched),
+        "syllabus_missing_in_pt": len(syl_missing),
+        "discussions_en": len(en_discussions),
+        "discussions_pt": len(pt_discussions),
+        "discussions_matched": len(disc_matched),
+        "discussions_missing_in_pt": len(disc_missing),
         "quizzes_en": len(en_quizzes),
         "quizzes_pt": len(pt_quizzes),
         "quizzes_matched": len(quiz_matched),
@@ -704,6 +1441,9 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
         "banks_pt": len(pt_banks),
         "banks_matched": len(bank_matched),
         "banks_missing_in_pt": len(bank_missing),
+        "structural_drift_count": structural_drift_count,
+        "ai_pages_checked": ai_pages_checked,
+        "ai_discrepancies_total": ai_discrepancies_total,
         "actionable_findings": len(actionable),
         "high_findings": sum(1 for f in actionable if f.severity == "high"),
         "medium_findings": sum(1 for f in actionable if f.severity == "medium"),
@@ -717,10 +1457,19 @@ def compare_snapshots(en_code: str, en_snapshot: str, pt_code: str, pt_snapshot:
         pt_snapshot=os.path.basename(pt_snapshot),
         findings=findings,
         stats=stats,
+        page_rows=page_rows,
+        matching_mode=matching_mode,
+        ai_qa_enabled=ai_pages_checked > 0,
     )
 
 
-def compare_course_pair(history_dir: str, en_code: str, pt_code: str = None) -> ParityReport:
+def compare_course_pair(
+    history_dir: str,
+    en_code: str,
+    pt_code: str = None,
+    use_ai: bool = False,
+    ai_auditor: Optional[Callable] = None,
+) -> ParityReport:
     pt_code = pt_code or f"{en_code}-PT"
     en_dir = os.path.join(history_dir, en_code)
     pt_dir = os.path.join(history_dir, pt_code)
@@ -730,13 +1479,21 @@ def compare_course_pair(history_dir: str, en_code: str, pt_code: str = None) -> 
         raise FileNotFoundError(f"No extracted snapshot for {en_code} under {en_dir}")
     if not pt_snap:
         raise FileNotFoundError(f"No extracted snapshot for {pt_code} under {pt_dir}")
-    return compare_snapshots(en_code, en_snap, pt_code, pt_snap)
+    return compare_snapshots(
+        en_code,
+        en_snap,
+        pt_code,
+        pt_snap,
+        use_ai=use_ai,
+        ai_auditor=ai_auditor,
+    )
 
 
 def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> dict:
     """
     Compact payload for the weekly HTML report.
-    Keeps summary stats plus a capped list of high/medium designer actions.
+    Keeps summary stats, page-by-page localization QA rows, plus a capped list of
+    high/medium designer actions.
     """
     severity_rank = {"high": 0, "medium": 1, "low": 2}
     actionable = [
@@ -746,6 +1503,7 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         key=lambda f: (
             severity_rank.get(f.severity, 9),
             f.category,
+            f.translation_id or "ZZZZ",
             f.en_title or f.pt_title,
         )
     )
@@ -753,6 +1511,7 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         {
             "severity": f.severity,
             "category": f.category,
+            "translation_id": f.translation_id,
             "en_title": f.en_title,
             "pt_title": f.pt_title,
             "message": f.message,
@@ -764,15 +1523,75 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         "pt_code": report.pt_code,
         "en_snapshot": report.en_snapshot,
         "pt_snapshot": report.pt_snapshot,
+        "matching_mode": report.matching_mode,
+        "ai_qa_enabled": report.ai_qa_enabled,
         "stats": dict(report.stats),
         "highlights": highlights,
         "highlights_omitted": max(0, len(actionable) - len(highlights)),
+        "page_rows": list(report.page_rows),
     }
 
 
-def enrich_courses_with_en_pt_parity(courses_data: list, history_dir: str) -> int:
+def snapshot_has_translation_ids(snapshot_dir: str) -> bool:
+    """Fast check returning True if the snapshot contains any TranslationID."""
+    if not snapshot_dir or not os.path.isdir(snapshot_dir):
+        return False
+
+    def _file_has_tid(path: str) -> bool:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                return bool(extract_translation_id(handle.read()))
+        except OSError:
+            return False
+
+    # 1. Wiki pages (most common and fastest check)
+    wiki = os.path.join(snapshot_dir, "wiki_content")
+    if os.path.isdir(wiki):
+        for name in os.listdir(wiki):
+            if name.endswith(".html") and _file_has_tid(os.path.join(wiki, name)):
+                return True
+
+    # 2. Syllabus
+    syllabus_path = os.path.join(snapshot_dir, "course_settings", "syllabus.html")
+    if os.path.isfile(syllabus_path) and _file_has_tid(syllabus_path):
+        return True
+
+    # 3. Discussions, Quizzes, Assignments
+    for name in os.listdir(snapshot_dir):
+        full = os.path.join(snapshot_dir, name)
+        if name.endswith(".xml") and name != "imsmanifest.xml" and os.path.isfile(full):
+            if _file_has_tid(full):
+                return True
+        elif os.path.isdir(full) and name not in {"wiki_content", "course_settings", "non_cc_assessments", "web_resources"}:
+            meta = os.path.join(full, "assessment_meta.xml")
+            if os.path.isfile(meta) and _file_has_tid(meta):
+                return True
+            if os.path.isfile(os.path.join(full, "assignment_settings.xml")):
+                for child in os.listdir(full):
+                    if child.endswith(".html") and _file_has_tid(os.path.join(full, child)):
+                        return True
+
+    # 4. Question banks
+    qti_dir = os.path.join(snapshot_dir, "non_cc_assessments")
+    if os.path.isdir(qti_dir):
+        for name in os.listdir(qti_dir):
+            if name.endswith(".xml.qti") and _file_has_tid(os.path.join(qti_dir, name)):
+                return True
+
+    return False
+
+
+def enrich_courses_with_en_pt_parity(
+    courses_data: list,
+    history_dir: str,
+    require_translation_ids: bool = True,
+    use_ai: bool = True,
+    ai_auditor: Optional[Callable] = None,
+) -> int:
     """
     Attach compact EN/PT parity summaries to EN and PT course rows.
+    When require_translation_ids is True (default), only course pairs that
+    contain TranslationIDs are audited and attached.
     Does not alter week-over-week diff data. Returns number of pairs compared.
     """
     by_code = {c.get("course_name"): c for c in courses_data if c.get("course_name")}
@@ -791,14 +1610,31 @@ def enrich_courses_with_en_pt_parity(courses_data: list, history_dir: str) -> in
         if not os.path.isdir(en_history) or not os.path.isdir(pt_history):
             continue
 
+        if require_translation_ids:
+            en_snap = latest_extracted_dir(en_history)
+            pt_snap = latest_extracted_dir(pt_history)
+            if not en_snap or not pt_snap:
+                continue
+            if not (snapshot_has_translation_ids(en_snap) or snapshot_has_translation_ids(pt_snap)):
+                continue
+
         try:
-            report = compare_course_pair(history_dir, en_code, pt_code)
+            report = compare_course_pair(
+                history_dir,
+                en_code,
+                pt_code,
+                use_ai=use_ai,
+                ai_auditor=ai_auditor,
+            )
             compact = parity_report_to_compact(report)
         except FileNotFoundError as exc:
             print(f"EN/PT parity skipped for {en_code}: {exc}")
             continue
         except Exception as exc:
             print(f"EN/PT parity failed for {en_code}: {exc}")
+            continue
+
+        if require_translation_ids and compact.get("matching_mode") not in {"translation_id", "mixed"}:
             continue
 
         compared += 1
@@ -812,12 +1648,12 @@ def enrich_courses_with_en_pt_parity(courses_data: list, history_dir: str) -> in
         try:
             print(
                 f"EN/PT parity {en_code} -> {pt_code}: "
-                f"{actionable} actionable finding(s)."
+                f"{actionable} actionable finding(s) [{compact['matching_mode']}]."
             )
         except UnicodeEncodeError:
             print(
                 f"EN/PT parity {en_code} to {pt_code}: "
-                f"{actionable} actionable finding(s)."
+                f"{actionable} actionable finding(s) [{compact['matching_mode']}]."
             )
 
     return compared
@@ -829,6 +1665,7 @@ def render_parity_markdown(report: ParityReport) -> str:
         "",
         f"- EN snapshot: `{report.en_snapshot}`",
         f"- PT snapshot: `{report.pt_snapshot}`",
+        f"- Matching mode: `{report.matching_mode}`",
         "- English is canon. Gaps below should be reviewed by Course Designers.",
         "",
         "## Summary",
@@ -851,19 +1688,22 @@ def render_parity_markdown(report: ParityReport) -> str:
             continue
         by_cat[finding.category].append(finding)
 
-    for category in ("pages", "quizzes", "assignments", "question_banks"):
+    for category in ("pages", "syllabus", "discussions", "quizzes", "assignments", "question_banks"):
         items = by_cat.get(category, [])
+        if not items and category in {"syllabus", "discussions"}:
+            continue
         lines.append(f"## {category.replace('_', ' ').title()}")
         lines.append("")
         if not items:
             lines.append("No actionable gaps.")
             lines.append("")
             continue
-        for finding in sorted(items, key=lambda f: (f.severity, f.en_title or f.pt_title)):
+        for finding in sorted(items, key=lambda f: (f.severity, f.translation_id or "ZZZZ", f.en_title or f.pt_title)):
             en = finding.en_title or "—"
             pt = finding.pt_title or "—"
+            tid_part = f" (`{finding.translation_id}`)" if finding.translation_id else ""
             lines.append(
-                f"- **[{finding.severity.upper()}]** EN `{en}` | PT `{pt}` — {finding.message}"
+                f"- **[{finding.severity.upper()}]**{tid_part} EN `{en}` | PT `{pt}` — {finding.message}"
             )
         lines.append("")
 

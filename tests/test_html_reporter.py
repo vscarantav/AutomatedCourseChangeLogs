@@ -106,39 +106,171 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("id='metric-link-issue-courses'", report)
         self.assertIn('data-link-count="1"', report)
 
-    def test_report_includes_compact_en_pt_parity_section(self):
-        # EN/PT parity tab is temporarily disabled in the HTML report.
+    def test_report_includes_language_parity_audit_tab(self):
         course = make_course(None, "MATH108X", has_changes=False)
         course["en_pt_parity"] = {
             "en_code": "MATH108X",
             "pt_code": "MATH108X-PT",
             "en_snapshot": "2026-09-11_extracted",
             "pt_snapshot": "2026-09-11_extracted",
+            "matching_mode": "translation_id",
             "stats": {
                 "actionable_findings": 3,
                 "high_findings": 2,
                 "medium_findings": 1,
+                "low_findings": 0,
+                "pages_en": 2,
+                "pages_pt": 1,
+                "pages_matched": 1,
                 "pages_missing_in_pt": 1,
+                "quizzes_en": 1,
+                "quizzes_matched": 1,
                 "quizzes_missing_in_pt": 0,
+                "assignments_en": 1,
+                "assignments_matched": 1,
                 "assignments_missing_in_pt": 0,
+                "banks_en": 2,
+                "banks_matched": 0,
                 "banks_missing_in_pt": 2,
             },
             "highlights": [{
                 "severity": "high",
                 "category": "pages",
+                "translation_id": "MATH108X-PG-002",
                 "en_title": "Excel Tips",
                 "pt_title": "",
                 "message": "EN page is missing in PT.",
             }],
             "highlights_omitted": 2,
+            "page_rows": [
+                {
+                    "translation_id": "MATH108X-PG-002",
+                    "en_title": "Excel Tips",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT (TranslationID: MATH108X-PG-002)",
+                    "en_headings": 2,
+                    "pt_headings": 0,
+                    "en_links": 1,
+                    "pt_links": 0,
+                    "en_words": 100,
+                    "pt_words": 0,
+                },
+                {
+                    "translation_id": "MATH108X-PG-001",
+                    "en_title": "Course Homepage",
+                    "pt_title": "Página Inicial",
+                    "status": "aligned",
+                    "detail": "Aligned",
+                    "en_headings": 2,
+                    "pt_headings": 2,
+                    "en_links": 4,
+                    "pt_links": 4,
+                    "en_words": 40,
+                    "pt_words": 45,
+                },
+            ],
         }
         report = generate_html_report("2026-09-08", [course])
-        self.assertNotIn('id="parity-tab"', report)
-        self.assertNotIn("switchTab('parity-tab'", report)
-        self.assertNotIn("EN/PT Parity Gaps", report)
-        logs_section = report.split('id="logs-course"')[1]
-        self.assertNotIn("EN/PT gap", logs_section)
+        self.assertIn(">Language Parity Audit</button>", report)
+        self.assertIn("switchTab('parity-tab', this)", report)
+        self.assertIn('id="parity-tab"', report)
+        parity_section = report.split('id="parity-tab"')[1]
+        self.assertIn("MATH108X &rarr; MATH108X-PT", parity_section)
+        self.assertNotIn("(Test Designer)", parity_section)
+        self.assertIn("MATH108X-PG-002", parity_section)
+        self.assertIn("Excel Tips", parity_section)
+        self.assertIn("TranslationID", parity_section)
+        self.assertIn("Page-by-Page Comparison (2 pages)", parity_section)
+        self.assertIn("id=\"metric-parity-pairs\"", parity_section)
+        self.assertIn("id=\"metric-parity-aligned\"", parity_section)
+        # Ensure parity details do not bleed into Detailed Changes tab
+        logs_section = report.split('id="logs-course"')[1].split('id="parity-tab"')[0]
+        self.assertNotIn("EN/PT Parity", logs_section)
         self.assertNotIn("Excel Tips", logs_section)
+
+    def test_report_excludes_legacy_non_translation_id_parity_courses(self):
+        course = make_course(None, "LEGACY101", has_changes=False)
+        course["en_pt_parity"] = {
+            "en_code": "LEGACY101",
+            "pt_code": "LEGACY101-PT",
+            "matching_mode": "legacy_heuristic",
+            "stats": {"actionable_findings": 5, "high_findings": 5},
+            "highlights": [{
+                "severity": "high",
+                "category": "pages",
+                "en_title": "Legacy Page",
+                "pt_title": "",
+                "message": "Missing.",
+            }],
+        }
+        report = generate_html_report("2026-09-08", [course])
+        parity_section = report.split('id="parity-tab"')[1]
+        self.assertNotIn("LEGACY101 &rarr; LEGACY101-PT", parity_section)
+        self.assertIn("No EN/PT course pairs with TranslationIDs", parity_section)
+
+    def test_report_renders_gemini_localization_qa_table(self):
+        course = make_course(None, "GS170", has_changes=False)
+        course["en_pt_parity"] = {
+            "en_code": "GS170",
+            "pt_code": "GS170-PT",
+            "en_snapshot": "2026-11-30_extracted",
+            "pt_snapshot": "2026-11-30_extracted",
+            "matching_mode": "translation_id",
+            "ai_qa_enabled": True,
+            "stats": {
+                "actionable_findings": 1,
+                "high_findings": 1,
+                "medium_findings": 0,
+                "low_findings": 0,
+                "pages_en": 2,
+                "pages_pt": 2,
+                "pages_matched": 2,
+                "pages_missing_in_pt": 0,
+                "ai_pages_checked": 2,
+                "ai_discrepancies_total": 1,
+            },
+            "highlights": [],
+            "highlights_omitted": 0,
+            "page_rows": [
+                {
+                    "translation_id": "TEST456-PG-005",
+                    "en_title": "Teaching Notes",
+                    "pt_title": "Notas de Ensino",
+                    "status": "drift",
+                    "detail": "1 localization discrepancy found.",
+                    "ai_checked": True,
+                    "discrepancies": [
+                        {
+                            "location": "Header 2",
+                            "english": "2026 Block 6",
+                            "portuguese": "[N/A]",
+                            "discrepancy_type": "Missing",
+                            "description": "The 2026 Block 6 section is absent in PT.",
+                        }
+                    ],
+                },
+                {
+                    "translation_id": "TEST456-PG-003",
+                    "en_title": "Rubrics Basics",
+                    "pt_title": "Conceitos Básicos sobre Rubricas",
+                    "status": "aligned",
+                    "detail": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
+                    "ai_checked": True,
+                    "discrepancies": [],
+                },
+            ],
+        }
+        report = generate_html_report("2026-11-30", [course])
+        parity_section = report.split('id="parity-tab"')[1]
+        self.assertIn("Gemini QA", parity_section)
+        self.assertIn("Location / Element", parity_section)
+        self.assertIn("English (Canon)", parity_section)
+        self.assertIn("Portuguese (Translated)", parity_section)
+        self.assertIn("Discrepancy Type", parity_section)
+        self.assertIn("2026 Block 6", parity_section)
+        self.assertIn("parity-disc-missing", parity_section)
+        self.assertIn("Comparison complete: The Portuguese translation perfectly matches the English canon.", parity_section)
 
     def test_raw_logs_by_course_sorts_by_impact(self):
         courses = [

@@ -160,15 +160,34 @@ def resolve_canvas_display_title(snapshot_dir: str, relative_path: str, text: st
     return basename
 
 
+def _is_generic_title(title: str, rel: str) -> bool:
+    if not title:
+        return True
+    t_clean = str(title).strip()
+    if not t_clean:
+        return True
+    t_low = t_clean.lower()
+    if t_low in {"untitled", "document", "unknown resource", "modules"}:
+        return True
+    base = os.path.basename(rel or "").lower()
+    if t_low == base:
+        return True
+    if re.match(r"^g[0-9a-f]{16,}\.xml$", t_low):
+        return True
+    return False
+
+
 def find_inaccessible_google_exports(snapshot_dir: str) -> list:
     """
     Scan an extracted IMSCC snapshot for inaccessible Google export links.
     Returns dicts with url, file_path, relative_path, display_title, issue.
+    Deduplicates by URL so that the same link is not reported multiple times
+    per course (e.g. Canvas module_meta.xml vs paired webLink XML, or reused links).
     """
-    findings = []
-    seen = set()
     if not snapshot_dir or not os.path.isdir(snapshot_dir):
-        return findings
+        return []
+
+    findings_by_url = {}
 
     for dirpath, _, filenames in os.walk(snapshot_dir):
         for filename in filenames:
@@ -187,21 +206,49 @@ def find_inaccessible_google_exports(snapshot_dir: str) -> list:
                 if not is_inaccessible_google_export(url):
                     continue
                 rel = os.path.relpath(path, snapshot_dir).replace("\\", "/")
-                key = (url, rel)
-                if key in seen:
-                    continue
-                seen.add(key)
-                findings.append(
-                    {
+                title = resolve_canvas_display_title(
+                    snapshot_dir, rel, text, url
+                )
+
+                if url not in findings_by_url:
+                    findings_by_url[url] = {
                         "url": url,
                         "file_path": path,
                         "relative_path": rel,
-                        "display_title": resolve_canvas_display_title(
-                            snapshot_dir, rel, text, url
-                        ),
+                        "display_title": title,
+                        "display_titles": [title] if not _is_generic_title(title, rel) else [],
+                        "relative_paths": [rel],
                         "issue": describe_export_issue(url),
                     }
-                )
+                else:
+                    existing = findings_by_url[url]
+                    if rel not in existing["relative_paths"]:
+                        existing["relative_paths"].append(rel)
+
+                    if not _is_generic_title(title, rel):
+                        if not existing["display_titles"]:
+                            # Replace previous generic fallback with this meaningful title
+                            existing["display_titles"] = [title]
+                            existing["display_title"] = title
+                            existing["file_path"] = path
+                            existing["relative_path"] = rel
+                        elif title not in existing["display_titles"]:
+                            existing["display_titles"].append(title)
+
+    findings = []
+    for item in findings_by_url.values():
+        titles = sorted(list(dict.fromkeys(item.get("display_titles", []))))
+        if not titles:
+            display_title = item.get("display_title") or item["relative_path"]
+        elif len(titles) == 1:
+            display_title = titles[0]
+        elif len(titles) == 2:
+            display_title = f"{titles[0]} / {titles[1]}"
+        else:
+            display_title = f"{titles[0]}, {titles[1]} (+{len(titles) - 2} more)"
+
+        item["display_title"] = display_title
+        findings.append(item)
 
     findings.sort(
         key=lambda item: (

@@ -86,6 +86,62 @@ class LinkAuditorTests(unittest.TestCase):
             self.assertEqual(len(findings), 1)
             self.assertEqual(findings[0]["display_title"], "Budget Spreadsheet")
 
+    def test_deduplicates_same_url_across_module_meta_and_weblink_xml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = os.path.join(tmp, "course_settings")
+            os.makedirs(settings)
+            with open(os.path.join(settings, "module_meta.xml"), "w", encoding="utf-8") as handle:
+                handle.write(
+                    """
+                    <modules>
+                      <item>
+                        <title>Feedback Library</title>
+                        <url>https://docs.google.com/spreadsheets/d/abc123xyz/export?format=xlsx</url>
+                      </item>
+                    </modules>
+                    """
+                )
+            with open(os.path.join(tmp, "g1234567890abcdef1234567890abcdef.xml"), "w", encoding="utf-8") as handle:
+                handle.write(
+                    """
+                    <webLink>
+                      <title>Feedback Library</title>
+                      <url href="https://docs.google.com/spreadsheets/d/abc123xyz/export?format=xlsx"/>
+                    </webLink>
+                    """
+                )
+            findings = find_inaccessible_google_exports(tmp)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(
+                findings[0]["url"],
+                "https://docs.google.com/spreadsheets/d/abc123xyz/export?format=xlsx",
+            )
+            self.assertEqual(findings[0]["display_title"], "Feedback Library")
+
+    def test_deduplicates_same_url_with_multiple_distinct_titles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wiki = os.path.join(tmp, "wiki_content")
+            os.makedirs(wiki)
+            with open(os.path.join(wiki, "p1.html"), "w", encoding="utf-8") as handle:
+                handle.write(
+                    "<html><title>Lesson 1</title>"
+                    '<a href="https://docs.google.com/document/d/dup123/export?format=docx">Doc</a>'
+                    "</html>"
+                )
+            with open(os.path.join(wiki, "p2.html"), "w", encoding="utf-8") as handle:
+                handle.write(
+                    "<html><title>Lesson 2</title>"
+                    '<a href="https://docs.google.com/document/d/dup123/export?format=docx">Doc</a>'
+                    "</html>"
+                )
+            findings = find_inaccessible_google_exports(tmp)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(
+                findings[0]["url"],
+                "https://docs.google.com/document/d/dup123/export?format=docx",
+            )
+            self.assertEqual(findings[0]["display_title"], "Lesson 1 / Lesson 2")
+
 
 class AnswerKeyTests(unittest.TestCase):
     def test_extracts_numerical_correct_answer(self):
