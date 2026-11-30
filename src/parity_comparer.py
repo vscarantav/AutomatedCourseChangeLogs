@@ -551,6 +551,13 @@ def load_question_banks(snapshot_dir: str) -> list:
             re.I | re.S,
         )
         title = html_lib.unescape(title_match.group(1).strip()) if title_match else name
+        norm_title = normalize_text(title)
+        if (
+            "unfiled questions" in norm_title
+            or "perguntas nao arquivadas" in norm_title
+            or "questoes nao arquivadas" in norm_title
+        ):
+            continue
         tid = extract_translation_id(text)
         qtypes = [
             q.strip()

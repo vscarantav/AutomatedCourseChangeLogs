@@ -319,6 +319,87 @@ class ParityComparerTests(unittest.TestCase):
             self.assertEqual(len(by_tid["TEST-PG-001"]["discrepancies"]), 1)
             self.assertEqual(by_tid["TEST-PG-002"]["status"], "aligned")
 
+    def test_load_question_banks_ignores_unfiled_questions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en", "non_cc_assessments")
+            pt = os.path.join(tmp, "pt", "non_cc_assessments")
+            os.makedirs(en)
+            os.makedirs(pt)
+            with open(os.path.join(en, "bank1.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Unfiled Questions</fieldentry><item/></objectbank>")
+            with open(os.path.join(pt, "bank2.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Unfiled Questions TranslationID: TEST456-QB-006</fieldentry><item/></objectbank>")
+            with open(os.path.join(pt, "bank3.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Perguntas não arquivadas</fieldentry><item/></objectbank>")
+
+            report = compare_snapshots("TEST", os.path.join(tmp, "en"), "TEST-PT", os.path.join(tmp, "pt"))
+            self.assertEqual(report.stats["banks_en"], 0)
+            self.assertEqual(report.stats["banks_pt"], 0)
+            self.assertEqual(report.stats["actionable_findings"], 0)
+
+    def test_load_question_banks_ignores_unfiled_questions(self):
+        from parity_comparer import load_question_banks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            qti_dir = os.path.join(tmp, "non_cc_assessments")
+            os.makedirs(qti_dir)
+            with open(os.path.join(qti_dir, "g1.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Unfiled Questions</fieldentry></objectbank>")
+            with open(os.path.join(qti_dir, "g2.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Perguntas não arquivadas</fieldentry></objectbank>")
+            with open(os.path.join(qti_dir, "g3.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><fieldlabel>bank_title</fieldlabel><fieldentry>Unit 1 Bank TranslationID: TEST-QB-001</fieldentry></objectbank>")
+
+            banks = load_question_banks(tmp)
+            self.assertEqual(len(banks), 1)
+            self.assertEqual(banks[0].translation_id, "TEST-QB-001")
+
+    def test_load_question_banks_ignores_unfiled_questions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "non_cc_assessments"))
+            os.makedirs(os.path.join(pt, "non_cc_assessments"))
+            with open(os.path.join(en, "non_cc_assessments", "b1.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><qtimetadatafield><fieldlabel>bank_title</fieldlabel><fieldentry>Unfiled Questions</fieldentry></qtimetadatafield><item/></objectbank>")
+            with open(os.path.join(pt, "non_cc_assessments", "b2.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><qtimetadatafield><fieldlabel>bank_title</fieldlabel><fieldentry>Unfiled Questions TranslationID: TEST-QB-006</fieldentry></qtimetadatafield><item/></objectbank>")
+            with open(os.path.join(pt, "non_cc_assessments", "b3.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<objectbank><qtimetadatafield><fieldlabel>bank_title</fieldlabel><fieldentry>Perguntas não arquivadas</fieldentry></qtimetadatafield><item/></objectbank>")
+
+            report = compare_snapshots("GS170", en, "GS170-PT", pt)
+            self.assertEqual(report.stats["banks_en"], 0)
+            self.assertEqual(report.stats["banks_pt"], 0)
+            self.assertEqual(report.stats["actionable_findings"], 0)
+
+    def test_load_question_banks_ignores_unfiled_questions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "non_cc_assessments"))
+            os.makedirs(os.path.join(pt, "non_cc_assessments"))
+
+            def write_bank(folder, filename, title):
+                with open(os.path.join(folder, "non_cc_assessments", filename), "w", encoding="utf-8") as f:
+                    f.write(
+                        f"<questestinterop><objectbank><qtimetadata><qtimetadatafield>"
+                        f"<fieldlabel>bank_title</fieldlabel><fieldentry>{title}</fieldentry>"
+                        f"</qtimetadatafield></qtimetadata><item ident='i1'></item></objectbank></questestinterop>"
+                    )
+
+            write_bank(en, "g1.xml.qti", "Unit 1 Bank TranslationID: TEST-QB-001")
+            write_bank(en, "g2.xml.qti", "Unfiled Questions")
+            write_bank(pt, "g1.xml.qti", "Banco Unidade 1 TranslationID: TEST-QB-001")
+            write_bank(pt, "g2.xml.qti", "Unfiled Questions TranslationID: TEST-QB-006")
+            write_bank(pt, "g3.xml.qti", "Perguntas não arquivadas")
+
+            report = compare_snapshots("TEST", en, "TEST-PT", pt)
+            self.assertEqual(report.stats["banks_en"], 1)
+            self.assertEqual(report.stats["banks_pt"], 1)
+            self.assertEqual(report.stats["banks_matched"], 1)
+            self.assertEqual(report.stats["banks_missing_in_pt"], 0)
+            self.assertEqual(report.stats["actionable_findings"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
