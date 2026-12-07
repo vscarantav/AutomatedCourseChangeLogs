@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from bs4 import BeautifulSoup
+
 
 WEEK_RE = re.compile(r"\b(?:W|S)(\d{1,2})\b", re.I)
 LESSON_RE = re.compile(r"\b(?:Lesson|Li[cç][aã]o|L)[\s\-]*(\d{1,2})\b", re.I)
@@ -71,6 +73,17 @@ def extract_translation_id(text: str) -> str:
     unescaped = html_lib.unescape(text)
     match = TRANSLATION_ID_RE.search(unescaped)
     return match.group(1).strip() if match else ""
+
+
+def _body_translation_id(content: str) -> str:
+    """Prefer the ID on a Canvas content div over a legacy text marker."""
+    if "translationid" in content.lower():
+        soup = BeautifulSoup(content, "html.parser")
+        for wrapper in (soup.body or soup).find_all("div", id=True):
+            match = TRANSLATION_ID_RE.fullmatch(wrapper["id"].strip())
+            if match:
+                return match.group(1)
+    return extract_translation_id(content)
 
 
 def extract_html_structure(content: str) -> dict:
@@ -382,7 +395,7 @@ def load_pages(snapshot_dir: str) -> list:
             "setup notes" in norm_title and "course settings" in norm_title
         ):
             continue
-        tid = extract_translation_id(content)
+        tid = _body_translation_id(content)
         metrics = extract_html_structure(content)
         items.append(
             ResourceItem(
@@ -408,7 +421,7 @@ def load_syllabus(snapshot_dir: str) -> list:
             content = handle.read()
     except OSError:
         return []
-    tid = extract_translation_id(content)
+    tid = _body_translation_id(content)
     if not tid:
         return []
     title = extract_html_title_from_text(content, "Syllabus")
@@ -472,7 +485,9 @@ def load_quizzes(snapshot_dir: str) -> list:
             text = handle.read()
         match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
         title = html_lib.unescape(match.group(1).strip()) if match else name
-        tid = extract_translation_id(text)
+        desc_m = re.search(r"<description\b[^>]*>(.*?)</description>", text, re.I | re.S)
+        desc_html = html_lib.unescape(desc_m.group(1)) if desc_m else ""
+        tid = _body_translation_id(desc_html) or extract_translation_id(text)
         qti_path = os.path.join(snapshot_dir, "non_cc_assessments", f"{name}.xml.qti")
         refs = []
         if os.path.isfile(qti_path):

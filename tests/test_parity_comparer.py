@@ -2,6 +2,8 @@ import os
 import sys
 import tempfile
 import unittest
+from html import escape
+from pathlib import Path
 
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -127,6 +129,42 @@ class ParityComparerTests(unittest.TestCase):
             "TEST456-QZ-008",
         )
         self.assertEqual(extract_translation_id("<p>No ID here</p>"), "")
+
+    def test_wrapper_ids_pair_with_legacy_pages_quizzes_and_syllabi(self):
+        from ai_summarizer import item_content_to_qa_document
+
+        with tempfile.TemporaryDirectory() as tmp:
+            en, pt = Path(tmp, "en"), Path(tmp, "pt")
+            cases = [
+                ("page", "wiki_content/{}.html", "GS170TEST-PG-001"),
+                ("quiz", "{}/assessment_meta.xml", "GS170TEST-QZ-004"),
+                ("syllabus", "course_settings/syllabus.html", "GS170TEST-SY-001"),
+            ]
+            for kind, filename, tid in cases:
+                with self.subTest(kind=kind):
+                    content = "<h2>Directions</h2><ol><li>Read the syllabus.</li></ol>"
+                    wrapper = f'<div id="TranslationID: {tid}" class="byui gs170">{content}</div>'
+                    for side in (en, pt):
+                        body = (
+                            f"<p>TranslationID: OLD-{kind}</p>{wrapper}"
+                            if side == en else f"{content}<p>TranslationID: {tid}</p>"
+                        )
+                        raw = (
+                            f"<quiz><title>{side.name}</title><description>{escape(body)}</description></quiz>"
+                            if kind == "quiz" else f"<html><body>{body}</body></html>"
+                        )
+                        path = side / filename.format(side.name)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(raw, encoding="utf-8")
+                        doc = item_content_to_qa_document(kind, raw)
+                        self.assertIn("Read the syllabus.", doc)
+                        self.assertNotIn("TranslationID", doc)
+
+            report = compare_snapshots("GS170", str(en), "GS170-PT", str(pt))
+            self.assertCountEqual(
+                [(row["category"], row["translation_id"], row["status"]) for row in report.page_rows],
+                [(kind, tid, "aligned") for kind, _, tid in cases],
+            )
 
     def test_compare_snapshots_matches_pages_by_translation_id_and_detects_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
