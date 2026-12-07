@@ -15,6 +15,7 @@ from canvas_exporter import (
     get_past_exports,
     save_download,
 )
+from course_links import available_courses, history_directory
 
 def get_course_id_from_url(url):
     """
@@ -112,16 +113,9 @@ def save_export_metadata(output_file, course_id, course_code, export_obj):
         if os.path.exists(partial_path):
             os.remove(partial_path)
 
-def main():
-    json_path = os.path.join(root_dir, "data", "courses.json")
-    if not os.path.exists(json_path):
-        print(f"Error: {json_path} not found.")
-        return
-        
-    with open(json_path, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        
-    courses = data.get("courses", [])
+def main(courses=None):
+    if courses is None:
+        courses = available_courses(root_dir)
     if not courses:
         print("No courses found in JSON.")
         return
@@ -146,7 +140,7 @@ def main():
         if not course_id:
             continue
             
-        output_file = os.path.join(history_dir, code, f"{today_str}.imscc")
+        output_file = os.path.join(history_directory(history_dir, course), f"{today_str}.imscc")
         processed_count += 1
         
         if os.path.exists(output_file):

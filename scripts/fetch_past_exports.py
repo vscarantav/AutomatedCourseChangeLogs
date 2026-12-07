@@ -1,6 +1,5 @@
 import os
 import sys
-import json
 import datetime
 from dateutil import parser # We need this to easily parse ISO 8601 strings from Canvas
 
@@ -10,6 +9,7 @@ sys.path.append(os.path.join(root_dir, "src"))
 
 # pyrefly: ignore [missing-import]
 from canvas_exporter import get_past_exports, save_download
+from course_links import available_courses, history_directory
 from fetch_exports import (
     cleanup_old_exports,
     get_course_id_from_url,
@@ -18,15 +18,7 @@ from fetch_exports import (
 )
 
 def main():
-    json_path = os.path.join(root_dir, "data", "courses.json")
-    if not os.path.exists(json_path):
-        print(f"Error: {json_path} not found.")
-        return
-        
-    with open(json_path, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        
-    courses = data.get("courses", [])
+    courses = available_courses(root_dir)
     history_dir = os.path.join(root_dir, "all_course_history")
     
     # We want exports that are at least 7 days old
@@ -57,7 +49,7 @@ def main():
                         # Check if it's older than our 7-day threshold
                         if created_at < threshold_date:
                             date_str = created_at.strftime("%Y-%m-%d")
-                            output_file = os.path.join(history_dir, code, f"{date_str}.imscc")
+                            output_file = os.path.join(history_directory(history_dir, course), f"{date_str}.imscc")
                             
                             if os.path.exists(output_file):
                                 print(f"  -> Already have export from {date_str}. Skipping.")

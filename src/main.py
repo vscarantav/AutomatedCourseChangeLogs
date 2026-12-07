@@ -1,8 +1,8 @@
 import os
-import json
 import datetime
 import tempfile
 from config_loader import load_config
+from course_links import available_courses, history_directory, replacement_week
 from imscc_handler import extract_imscc
 from differ import generate_diff_data
 from content_attributor import attribute_course_changes
@@ -34,22 +34,16 @@ def week_start_date(day=None):
     return day - datetime.timedelta(days=day.weekday())
 
 
-def main():
+def main(courses=None):
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     config = load_config(root_dir)
     
-    json_path = os.path.join(root_dir, "data", "courses.json")
-    if not os.path.exists(json_path):
-        print(f"Error: {json_path} not found.")
-        return
-        
-    with open(json_path, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        
-    courses = data.get("courses", [])
+    if courses is None:
+        courses = available_courses(root_dir)
     history_dir = os.path.join(root_dir, "all_course_history")
     
-    report_date = week_start_date().strftime("%Y-%m-%d")
+    report_week = week_start_date()
+    report_date = report_week.isoformat()
     print(f"Starting Automated Course Change Logs for week of {report_date}")
     
     if not courses:
@@ -58,11 +52,13 @@ def main():
         
     courses_data = []
     
+    history_paths = {c["course_code"]: history_directory(history_dir, c) for c in courses
+                     if not replacement_week(c, report_week)}
     for course in courses:
         course_code = course.get("course_code")
         print(f"\nProcessing Course: {course_code}")
         
-        course_dir = os.path.join(history_dir, course_code)
+        course_dir = history_directory(history_dir, course)
         
         if not os.path.exists(course_dir):
             print(f"No history found for {course_code}. Run fetch scripts first.")
@@ -78,6 +74,9 @@ def main():
                 print(f"Failed to extract {imscc}: {e}")
                 
         # Now find all extracted directories
+        if course_code not in history_paths:
+            print(f"Skipping {course_code} in the report for its replacement week.")
+            continue
         extracted_dirs = [d for d in os.listdir(course_dir) if d.endswith('_extracted') and os.path.isdir(os.path.join(course_dir, d))]
         extracted_dirs.sort(reverse=True) # Newest first (relies on YYYY-MM-DD prefix)
         
@@ -130,7 +129,7 @@ def main():
 
     print("\nRunning EN/PT language parity audit (English is canon)...")
     try:
-        pairs = enrich_courses_with_en_pt_parity(courses_data, history_dir)
+        pairs = enrich_courses_with_en_pt_parity(courses_data, history_dir, history_paths=history_paths)
         print(f"EN/PT parity compared {pairs} course pair(s).")
     except Exception as e:
         print(f"EN/PT parity enrichment failed: {e}")

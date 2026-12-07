@@ -30,6 +30,25 @@ def _canvas_request(method, url, **kwargs):
                 raise
             time.sleep(attempt * 2)
 
+def get_course(course_id):
+    response = _canvas_request(
+        "GET", f"{CANVAS_API_URL.rstrip('/')}/api/v1/courses/{course_id}",
+        headers={"Authorization": f"Bearer {CANVAS_API_KEY}"},
+        params={"include[]": "term"},
+    )
+    course = response.json()
+    if str(course.get("id")) != str(course_id):
+        raise ValueError("Canvas returned a different course ID.")
+    return course
+
+
+def search_account_courses(account_id, code):
+    return _get_paginated_array(
+        f"{CANVAS_API_URL.rstrip('/')}/api/v1/accounts/{account_id}/courses",
+        {"search_term": code, "search_by": "course", "include[]": "term"},
+    )
+
+
 def start_course_export(course_id):
     """
     Triggers a new export for the given course_id.

@@ -276,6 +276,8 @@ class HtmlReporterTests(unittest.TestCase):
         parity_section = report.split('id="parity-tab"')[1]
         self.assertNotIn("Gemini QA", parity_section)
         self.assertNotIn("parity-mode-badge", parity_section)
+        self.assertNotIn("parity-tid-chip", parity_section)
+        self.assertNotIn("TEST456-PG-005", parity_section)
         self.assertNotIn('<details class="parity-page-qa-item" open>', parity_section)
         self.assertIn('<details class="parity-page-qa-item">', parity_section)
         self.assertIn("<th>Location</th>", parity_section)

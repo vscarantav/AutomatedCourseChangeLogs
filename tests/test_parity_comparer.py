@@ -331,6 +331,31 @@ class ParityComparerTests(unittest.TestCase):
         self.assertNotIn("Nota extra", tn_pt)
         self.assertIn("Manter isto.", tn_pt)
 
+        tn_plano = html_to_qa_document(
+            "<html><body><details><summary>Notas de versão</summary><p>Nota oculta</p></details>"
+            "<h2>Semana 01</h2><p>Conteúdo principal.</p></body></html>",
+            title="Plano de Aula e de Contato com Estudantes",
+        )
+        self.assertNotIn("Notas de versão", tn_plano)
+        self.assertNotIn("Nota oculta", tn_plano)
+        self.assertIn("Conteúdo principal.", tn_plano)
+
+        # Large pages and QTI banks (>30,000 chars) must not be truncated mid-sentence
+        from ai_summarizer import _qti_to_qa_document
+
+        long_html = "<html><body>" + (("<p>" + ("A" * 500) + "</p>") * 75) + "<p>FINAL_SENTINEL</p></body></html>"
+        long_doc = html_to_qa_document(long_html, title="Long Page")
+        self.assertGreater(len(long_doc), 35000)
+        self.assertIn("FINAL_SENTINEL", long_doc)
+
+        qti_items = "".join(
+            f"<item><presentation><material><mattext>Question text {i} " + ("X" * 380) + "</mattext></material></presentation></item>"
+            for i in range(1, 96)
+        )
+        long_qti_doc = _qti_to_qa_document(f"<objectbank>{qti_items}</objectbank>", title="Large Bank")
+        self.assertGreater(len(long_qti_doc), 35000)
+        self.assertIn("Question 95 (question):", long_qti_doc)
+
         parsed_ok = _parse_qa_json_response('{"matches_canon": true, "discrepancies": []}')
         self.assertTrue(parsed_ok["matches_canon"])
         self.assertIn("perfectly matches the English canon", parsed_ok["summary"])
@@ -591,6 +616,82 @@ class ParityComparerTests(unittest.TestCase):
             self.assertEqual(report.stats["banks_matched"], 1)
             self.assertEqual(report.stats["banks_missing_in_pt"], 0)
             self.assertEqual(report.stats["actionable_findings"], 0)
+
+    def test_rubrics_loaded_normalized_linked_and_audited(self):
+        from ai_summarizer import html_to_qa_document, item_content_to_qa_document
+        from parity_comparer import build_canvas_item_url, load_rubrics
+
+        # Hyperlink inventory makes removed links explicit
+        en_link_doc = html_to_qa_document(
+            '<ol><li>Follow <a href="https://books.byui.edu/survey/ch4">Chapter 4 Discussion</a>.</li></ol>',
+            title="W04 Discussion",
+        )
+        pt_nolink_doc = html_to_qa_document(
+            "<ol><li>Siga a Discussão do Capítulo 4.</li></ol>",
+            title="Discussão da S04",
+        )
+        self.assertIn("[Hyperlinks in this item: 1]", en_link_doc)
+        self.assertIn('[Localized Textbook Link]', en_link_doc)
+        self.assertIn("[Hyperlinks in this item: 0]", pt_nolink_doc)
+
+        en_rubric_xml = """<rubrics>
+          <rubric identifier="r1">
+            <title>W06 Case Study — TranslationID: TEST-RU-007</title>
+            <points_possible>50.0</points_possible>
+            <criteria>
+              <criterion><points>4.0</points><description>Sales Budget</description>
+                <ratings><rating><description>Mastery</description><points>4.0</points><long_description>Correct.</long_description></rating></ratings>
+              </criterion>
+              <criterion><points>46.0</points><description>Other</description><ratings/></criterion>
+            </criteria>
+          </rubric>
+          <rubric identifier="r_untagged"><title>Untagged Rubric</title><points_possible>10.0</points_possible><criteria/></rubric>
+        </rubrics>"""
+        pt_rubric_xml = """<rubrics>
+          <rubric identifier="r1_pt">
+            <title>Estudo de Caso da S06 — TranslationID: TEST-RU-007</title>
+            <points_possible>46.0</points_possible>
+            <criteria>
+              <criterion><points>46.0</points><description>Outro</description><ratings/></criterion>
+            </criteria>
+          </rubric>
+        </rubrics>"""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "course_settings"))
+            os.makedirs(os.path.join(pt, "course_settings"))
+            with open(os.path.join(en, "course_settings", "rubrics.xml"), "w", encoding="utf-8") as f:
+                f.write(en_rubric_xml)
+            with open(os.path.join(pt, "course_settings", "rubrics.xml"), "w", encoding="utf-8") as f:
+                f.write(pt_rubric_xml)
+
+            en_rubrics = load_rubrics(en)
+            self.assertEqual(len(en_rubrics), 1)
+            self.assertEqual(en_rubrics[0].title, "W06 Case Study")
+            self.assertEqual(en_rubrics[0].translation_id, "TEST-RU-007")
+            self.assertEqual(en_rubrics[0].item_count, 2)
+
+            qa_doc = item_content_to_qa_document("rubric", en_rubrics[0].raw_content, en_rubrics[0].title)
+            self.assertIn("Total Points Possible: 50.0", qa_doc)
+            self.assertIn("Criteria Count: 2", qa_doc)
+            self.assertIn("Criterion 1: Sales Budget (4.0 pts)", qa_doc)
+            self.assertIn("- Mastery (4.0 pts): Correct.", qa_doc)
+
+            api_map = {"rubric": {"tid:TEST-RU-007": "https://byui.instructure.com/courses/443308/rubrics/3885284"}}
+            self.assertEqual(
+                build_canvas_item_url("https://byui.instructure.com/courses/443308", en_rubrics[0], api_map),
+                "https://byui.instructure.com/courses/443308/rubrics/3885284",
+            )
+
+            report = compare_snapshots("ACCTG180", en, "ACCTG180-PT", pt, use_ai=False)
+            self.assertEqual(report.stats["rubrics_en"], 1)
+            self.assertEqual(report.stats["rubrics_pt"], 1)
+            self.assertEqual(report.stats["rubrics_matched"], 1)
+            self.assertEqual(report.stats["high_findings"], 1)
+            self.assertEqual(report.page_rows[0]["category"], "rubric")
+            self.assertEqual(report.page_rows[0]["status"], "drift")
 
 
 if __name__ == "__main__":

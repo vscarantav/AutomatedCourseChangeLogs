@@ -335,6 +335,7 @@ class ResourceItem:
     structure_metrics: dict = field(default_factory=dict)
     content_path: str = ""
     is_external_tool: bool = False
+    raw_content: str = ""
 
 
 @dataclass
@@ -460,6 +461,8 @@ def load_discussions(snapshot_dir: str) -> list:
             continue
         title_match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
         title = html_lib.unescape(title_match.group(1).strip()) if title_match else slug_from_filename(name)
+        text_m = re.search(r"<text\b[^>]*>(.*?)</text>", text, re.I | re.S)
+        inner_html = html_lib.unescape(text_m.group(1)) if text_m else ""
         items.append(
             ResourceItem(
                 kind="discussion",
@@ -468,6 +471,7 @@ def load_discussions(snapshot_dir: str) -> list:
                 file_id=slug_from_filename(name),
                 structure_key=assessment_structure_key(title),
                 translation_id=tid,
+                structure_metrics=extract_html_structure(inner_html) if inner_html else {},
             )
         )
     return items
@@ -505,6 +509,7 @@ def load_quizzes(snapshot_dir: str) -> list:
                 sourcebank_refs=refs,
                 structure_key=assessment_structure_key(title),
                 translation_id=tid,
+                structure_metrics=extract_html_structure(desc_html) if desc_html else {},
             )
         )
     return items
@@ -614,6 +619,56 @@ def load_question_banks(snapshot_dir: str) -> list:
                 structure_key=bank_structure_key(clean_title),
                 translation_id=tid,
                 content_path=path,
+            )
+        )
+    return items
+
+
+def load_rubrics(snapshot_dir: str) -> list:
+    """Load Canvas Rubrics carrying a TranslationID from course_settings/rubrics.xml."""
+    items = []
+    rubrics_path = os.path.join(snapshot_dir, "course_settings", "rubrics.xml")
+    if not os.path.isfile(rubrics_path):
+        return items
+    try:
+        with open(rubrics_path, encoding="utf-8", errors="ignore") as handle:
+            text = handle.read()
+    except OSError:
+        return items
+
+    for match in re.finditer(r"<rubric\b([^>]*)>(.*?)</rubric>", text, re.I | re.S):
+        attrs, body = match.group(1), match.group(2)
+        full_block = match.group(0)
+        tid = extract_translation_id(body)
+        if not tid:
+            continue
+        id_m = re.search(r'identifier="([^"]+)"', attrs, re.I)
+        file_id = id_m.group(1).strip() if id_m else ""
+        title_m = re.search(r"<title>(.*?)</title>", body, re.I | re.S)
+        raw_title = html_lib.unescape(title_m.group(1).strip()) if title_m else (file_id or "Rubric")
+        clean_title = re.sub(
+            r"\s*[—–-]?\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
+            "",
+            raw_title,
+            flags=re.I,
+        ).strip() or raw_title
+        pts_m = re.search(r"<points_possible>(.*?)</points_possible>", body, re.I | re.S)
+        points_possible = pts_m.group(1).strip() if pts_m else ""
+        criteria_count = len(re.findall(r"<criterion\b", body, re.I))
+        items.append(
+            ResourceItem(
+                kind="rubric",
+                title=clean_title,
+                path=rubrics_path,
+                file_id=file_id,
+                item_count=criteria_count,
+                structure_key=assessment_structure_key(clean_title),
+                translation_id=tid,
+                structure_metrics={
+                    "criteria_count": criteria_count,
+                    "points_possible": points_possible,
+                },
+                raw_content=full_block,
             )
         )
     return items
@@ -976,12 +1031,13 @@ def _fetch_canvas_item_urls(course_url: str) -> dict:
         return {}
 
     headers = {"Authorization": f"Bearer {api_key}"}
-    url_map = {"page": {}, "assignment": {}, "discussion": {}, "quiz": {}}
+    url_map = {"page": {}, "assignment": {}, "discussion": {}, "quiz": {}, "rubric": {}}
     endpoints = [
         ("page", f"{host}/api/v1/courses/{course_id}/pages?per_page=100", "title"),
         ("assignment", f"{host}/api/v1/courses/{course_id}/assignments?per_page=100", "name"),
         ("discussion", f"{host}/api/v1/courses/{course_id}/discussion_topics?per_page=100", "title"),
         ("quiz", f"{host}/api/v1/courses/{course_id}/quizzes?per_page=100", "title"),
+        ("rubric", f"{host}/api/v1/courses/{course_id}/rubrics?per_page=100", "title"),
     ]
     for kind, endpoint, title_field in endpoints:
         try:
@@ -998,15 +1054,29 @@ def _fetch_canvas_item_urls(course_url: str) -> dict:
                 html_url = entry.get("html_url") or ""
                 if not html_url and kind == "page" and entry.get("url"):
                     html_url = f"{base_url}/pages/{entry['url']}"
+                elif not html_url and kind == "rubric" and entry.get("id"):
+                    html_url = f"{base_url}/rubrics/{entry['id']}"
                 if t and html_url:
                     url_map[kind][normalize_text(t)] = html_url
+                    if kind == "rubric":
+                        tid = extract_translation_id(t)
+                        if tid:
+                            url_map[kind][f"tid:{tid}"] = html_url
+                        clean_t = re.sub(
+                            r"\s*[—–-]?\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
+                            "",
+                            t,
+                            flags=re.I,
+                        ).strip()
+                        if clean_t:
+                            url_map[kind][normalize_text(clean_t)] = html_url
         except Exception:
             continue
     return url_map
 
 
 def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url_map: Optional[dict] = None) -> str:
-    """Resolve the live Canvas URL for a course item (Page, Syllabus, Assignment, Discussion, Quiz, Question Bank)."""
+    """Resolve the live Canvas URL for a course item (Page, Syllabus, Assignment, Discussion, Quiz, Question Bank, Rubric)."""
     base_url = (course_url or "").strip().rstrip("/")
     if not base_url.startswith(("http://", "https://")) or item is None:
         return ""
@@ -1039,6 +1109,15 @@ def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url
         return f"{base_url}/{fallback_paths[kind]}"
     if kind == "question_bank":
         return f"{base_url}/question_banks"
+    if kind == "rubric":
+        if api_url_map:
+            rubric_map = api_url_map.get("rubric") or {}
+            if item.translation_id and f"tid:{item.translation_id}" in rubric_map:
+                return rubric_map[f"tid:{item.translation_id}"]
+            exact = rubric_map.get(normalize_text(item.title))
+            if exact:
+                return exact
+        return f"{base_url}/rubrics"
     return base_url
 
 
@@ -1056,8 +1135,8 @@ def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> d
     def _audit_one(pair):
         en, pt = pair
         tid = en.translation_id or pt.translation_id
-        en_content = _read_text_file(en.content_path or en.path)
-        pt_content = _read_text_file(pt.content_path or pt.path)
+        en_content = en.raw_content or _read_text_file(en.content_path or en.path)
+        pt_content = pt.raw_content or _read_text_file(pt.content_path or pt.path)
         try:
             res = ai_auditor(
                 en_html=en_content,
@@ -1117,10 +1196,12 @@ def compare_snapshots(
     pt_assignments = load_assignments(pt_snapshot)
     en_banks = load_question_banks(en_snapshot)
     pt_banks = load_question_banks(pt_snapshot)
+    en_rubrics = load_rubrics(en_snapshot)
+    pt_rubrics = load_rubrics(pt_snapshot)
 
     # Determine whether this course pair uses TranslationIDs
-    all_en = en_pages + en_syllabus + en_discussions + en_quizzes + en_assignments + en_banks
-    all_pt = pt_pages + pt_syllabus + pt_discussions + pt_quizzes + pt_assignments + pt_banks
+    all_en = en_pages + en_syllabus + en_discussions + en_quizzes + en_assignments + en_banks + en_rubrics
+    all_pt = pt_pages + pt_syllabus + pt_discussions + pt_quizzes + pt_assignments + pt_banks + pt_rubrics
     pages_with_tid_en = sum(1 for p in en_pages if p.translation_id)
     pages_with_tid_pt = sum(1 for p in pt_pages if p.translation_id)
     total_with_tid = sum(1 for i in all_en + all_pt if i.translation_id)
@@ -1169,6 +1250,7 @@ def compare_snapshots(
     quiz_matched, quiz_missing, quiz_extra = pair_by_structure(en_quizzes, pt_quizzes)
     asg_matched, asg_missing, asg_extra = pair_by_structure(en_assignments, pt_assignments)
     bank_matched, bank_missing, bank_extra = pair_question_banks(en_banks, pt_banks)
+    rubric_matched, rubric_missing, rubric_extra = pair_by_structure(en_rubrics, pt_rubrics)
 
     en_ctx_url = extract_course_url_from_snapshot(en_snapshot)
     pt_ctx_url = extract_course_url_from_snapshot(pt_snapshot)
@@ -1194,7 +1276,7 @@ def compare_snapshots(
     if use_ai:
         for en, pt in page_matched:
             ai_targets.append((en, pt))
-        for grp in (syl_matched, asg_matched, disc_matched, quiz_matched, bank_matched):
+        for grp in (syl_matched, asg_matched, disc_matched, quiz_matched, bank_matched, rubric_matched):
             for en, pt in grp:
                 if en.translation_id or pt.translation_id:
                     ai_targets.append((en, pt))
@@ -1864,9 +1946,116 @@ def compare_snapshots(
                 }
             )
 
+    # --- Rubrics (when tagged with TranslationID) ---
+    for en in rubric_missing:
+        findings.append(
+            ParityFinding(
+                "high",
+                "rubrics",
+                en.title,
+                "",
+                f"EN rubric is missing in PT (TranslationID: {en.translation_id}).",
+                translation_id=en.translation_id,
+            )
+        )
+        page_rows.append(
+            {
+                "category": "rubric",
+                "translation_id": en.translation_id,
+                "en_title": en.title,
+                "pt_title": "",
+                "en_url": _en_url(en),
+                "pt_url": "",
+                "status": "missing_pt",
+                "detail": f"Missing in PT (TranslationID: {en.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
+        )
+    for pt in rubric_extra:
+        findings.append(
+            ParityFinding(
+                "medium",
+                "rubrics",
+                "",
+                pt.title,
+                f"PT rubric has no EN counterpart (TranslationID: {pt.translation_id}).",
+                translation_id=pt.translation_id,
+            )
+        )
+        page_rows.append(
+            {
+                "category": "rubric",
+                "translation_id": pt.translation_id,
+                "en_title": "",
+                "pt_title": pt.title,
+                "en_url": "",
+                "pt_url": _pt_url(pt),
+                "status": "extra_pt",
+                "detail": f"No EN counterpart (TranslationID: {pt.translation_id})",
+                "ai_checked": False,
+                "discrepancies": [],
+            }
+        )
+    for en, pt in rubric_matched:
+        tid = en.translation_id or pt.translation_id
+        if _record_ai_matched_row("rubrics", en, pt):
+            continue
+        en_m = en.structure_metrics or {}
+        pt_m = pt.structure_metrics or {}
+        drift_msgs = []
+        if en.item_count != pt.item_count:
+            drift_msgs.append(f"Criteria count differs (EN {en.item_count} vs PT {pt.item_count}).")
+        en_pts = str(en_m.get("points_possible") or "").strip()
+        pt_pts = str(pt_m.get("points_possible") or "").strip()
+        if en_pts and pt_pts and en_pts != pt_pts:
+            drift_msgs.append(f"Total points differ (EN {en_pts} vs PT {pt_pts}).")
+        if drift_msgs:
+            detail_msg = " ".join(drift_msgs)
+            structural_drift_count += len(drift_msgs)
+            findings.append(
+                ParityFinding(
+                    "high",
+                    "rubrics",
+                    en.title,
+                    pt.title,
+                    detail_msg,
+                    translation_id=tid,
+                )
+            )
+            row_status = "drift"
+        else:
+            findings.append(
+                ParityFinding(
+                    "info",
+                    "rubrics",
+                    en.title,
+                    pt.title,
+                    "Rubric pair matched.",
+                    translation_id=tid,
+                )
+            )
+            detail_msg = "Aligned"
+            row_status = "aligned"
+        if tid:
+            page_rows.append(
+                {
+                    "category": "rubric",
+                    "translation_id": tid,
+                    "en_title": en.title,
+                    "pt_title": pt.title,
+                    "en_url": _en_url(en),
+                    "pt_url": _pt_url(pt),
+                    "status": row_status,
+                    "detail": detail_msg,
+                    "ai_checked": False,
+                    "discrepancies": [],
+                }
+            )
+
     # Sort all audited items: issues first (missing_pt -> drift -> extra_pt -> aligned), then category & TranslationID
     status_rank = {"missing_pt": 0, "drift": 1, "extra_pt": 2, "aligned": 3}
-    cat_rank = {"page": 0, "syllabus": 1, "assignment": 2, "discussion": 3, "quiz": 4, "question_bank": 5}
+    cat_rank = {"page": 0, "syllabus": 1, "assignment": 2, "discussion": 3, "quiz": 4, "question_bank": 5, "rubric": 6}
     page_rows.sort(
         key=lambda r: (
             status_rank.get(r["status"], 9),
@@ -1906,6 +2095,10 @@ def compare_snapshots(
         "banks_pt": len(pt_banks),
         "banks_matched": len(bank_matched),
         "banks_missing_in_pt": len(bank_missing),
+        "rubrics_en": len(en_rubrics),
+        "rubrics_pt": len(pt_rubrics),
+        "rubrics_matched": len(rubric_matched),
+        "rubrics_missing_in_pt": len(rubric_missing),
         "structural_drift_count": structural_drift_count,
         "ai_pages_checked": ai_pages_checked,
         "ai_discrepancies_total": ai_discrepancies_total,
@@ -1937,10 +2130,11 @@ def compare_course_pair(
     en_course_url: str = "",
     pt_course_url: str = "",
     resolve_canvas_urls: bool = False,
+    history_paths: Optional[dict] = None,
 ) -> ParityReport:
     pt_code = pt_code or f"{en_code}-PT"
-    en_dir = os.path.join(history_dir, en_code)
-    pt_dir = os.path.join(history_dir, pt_code)
+    en_dir = history_paths[en_code] if history_paths is not None else os.path.join(history_dir, en_code)
+    pt_dir = history_paths[pt_code] if history_paths is not None else os.path.join(history_dir, pt_code)
     en_snap = latest_extracted_dir(en_dir)
     pt_snap = latest_extracted_dir(pt_dir)
     if not en_snap:
@@ -2022,10 +2216,11 @@ def snapshot_has_translation_ids(snapshot_dir: str) -> bool:
             if name.endswith(".html") and _file_has_tid(os.path.join(wiki, name)):
                 return True
 
-    # 2. Syllabus
-    syllabus_path = os.path.join(snapshot_dir, "course_settings", "syllabus.html")
-    if os.path.isfile(syllabus_path) and _file_has_tid(syllabus_path):
-        return True
+    # 2. Syllabus & Rubrics
+    for cfg_name in ("syllabus.html", "rubrics.xml"):
+        cfg_path = os.path.join(snapshot_dir, "course_settings", cfg_name)
+        if os.path.isfile(cfg_path) and _file_has_tid(cfg_path):
+            return True
 
     # 3. Discussions, Quizzes, Assignments
     for name in os.listdir(snapshot_dir):
@@ -2058,6 +2253,7 @@ def enrich_courses_with_en_pt_parity(
     require_translation_ids: bool = True,
     use_ai: bool = True,
     ai_auditor: Optional[Callable] = None,
+    history_paths: Optional[dict] = None,
 ) -> int:
     """
     Attach compact EN/PT parity summaries to EN and PT course rows.
@@ -2076,8 +2272,10 @@ def enrich_courses_with_en_pt_parity(
     compared = 0
     for en_code in sorted(en_codes):
         pt_code = f"{en_code}-PT"
-        en_history = os.path.join(history_dir, en_code)
-        pt_history = os.path.join(history_dir, pt_code)
+        if history_paths is not None and (en_code not in history_paths or pt_code not in history_paths):
+            continue
+        en_history = history_paths[en_code] if history_paths is not None else os.path.join(history_dir, en_code)
+        pt_history = history_paths[pt_code] if history_paths is not None else os.path.join(history_dir, pt_code)
         if not os.path.isdir(en_history) or not os.path.isdir(pt_history):
             continue
 
@@ -2102,6 +2300,7 @@ def enrich_courses_with_en_pt_parity(
                 en_course_url=en_course_url,
                 pt_course_url=pt_course_url,
                 resolve_canvas_urls=use_ai,
+                history_paths=history_paths,
             )
             compact = parity_report_to_compact(report)
         except FileNotFoundError as exc:

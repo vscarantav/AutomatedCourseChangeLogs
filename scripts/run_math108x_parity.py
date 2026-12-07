@@ -165,8 +165,13 @@ Outputs:
 
 
 def main():
+    from course_links import available_courses, history_directory
     history_dir = os.path.join(ROOT_DIR, "all_course_history")
-    report = compare_course_pair(history_dir, "MATH108X", "MATH108X-PT")
+    paths = {c["course_code"]: history_directory(history_dir, c) for c in available_courses(ROOT_DIR)}
+    if not {"MATH108X", "MATH108X-PT"}.issubset(paths):
+        print("Both MATH108X course links must be available for comparison.")
+        return
+    report = compare_course_pair(history_dir, "MATH108X", "MATH108X-PT", history_paths=paths)
     markdown = render_parity_markdown(report)
 
     parity_dir = os.path.join(ROOT_DIR, "reports", "parity")

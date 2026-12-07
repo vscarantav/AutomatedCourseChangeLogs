@@ -188,6 +188,7 @@ def parity_category_badge(category):
         "discussion": "Discussion",
         "quiz": "Quiz",
         "question_bank": "Question Bank",
+        "rubric": "Rubric",
     }
     key = str(category or "page").lower()
     label = labels.get(key, key.replace("_", " ").title())
@@ -291,7 +292,6 @@ def generate_en_pt_parity_html(parity, compact=False):
         for row in page_rows:
             r_status = str(row.get("status", "aligned"))
             cat_badge = parity_category_badge(row.get("category", "page"))
-            tid = html.escape(str(row.get("translation_id") or "—"))
             raw_en_t = str(row.get("en_title") or "")
             raw_pt_t = str(row.get("pt_title") or "")
             en_t = html.escape(raw_en_t or "—")
@@ -370,7 +370,6 @@ def generate_en_pt_parity_html(parity, compact=False):
                     <summary>
                         <span class="parity-page-qa-title">
                             {cat_badge}
-                            <span class="parity-tid-chip">{tid}</span>
                             <strong>{en_t}</strong>
                             <span style="color: var(--text-muted);">&rarr;</span>
                             <span>{pt_t}</span>

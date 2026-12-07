@@ -12,15 +12,26 @@ scriptsDirectory = fileSystem.GetParentFolderName(WScript.ScriptFullName)
 projectDirectory = fileSystem.GetParentFolderName(scriptsDirectory)
 
 shell.CurrentDirectory = projectDirectory
+reportsDirectory = fileSystem.BuildPath(projectDirectory, "reports")
+command = "py.exe -3 " & Chr(34) & fileSystem.BuildPath(projectDirectory, "run.py") & Chr(34)
+
+' A later logon or unlock can reopen a dismissed review without running exports.
+Sub ReopenPendingReview()
+    Dim queuePath
+    queuePath = fileSystem.BuildPath(reportsDirectory, "course_link_reviews.json")
+    If fileSystem.FileExists(queuePath) Then
+        shell.Run command & " --review-links", 0, False
+    End If
+End Sub
 
 ' The Startup shortcut is opened at every login. Only continue on Monday.
 If Weekday(Date, vbMonday) <> 1 Then
+    ReopenPendingReview
     WScript.Quit 0
 End If
 
 ' Record the Monday that was launched so later logins on the same day are skipped.
 todayStamp = Year(Date) & "-" & Right("0" & Month(Date), 2) & "-" & Right("0" & Day(Date), 2)
-reportsDirectory = fileSystem.BuildPath(projectDirectory, "reports")
 markerPath = fileSystem.BuildPath(reportsDirectory, ".last_monday_run")
 lastRunStamp = ""
 
@@ -31,6 +42,7 @@ If fileSystem.FileExists(markerPath) Then
 End If
 
 If lastRunStamp = todayStamp Then
+    ReopenPendingReview
     WScript.Quit 0
 End If
 
@@ -46,6 +58,5 @@ markerFile.Close
 ' run.py fetches the current Canvas exports before generating the reports.
 ' Wait for completion (True) so Task Scheduler keeps the task in 'Running' state,
 ' ensuring MultipleInstances: IgnoreNew drops any unlock events while it is running.
-command = "py.exe -3 " & Chr(34) & fileSystem.BuildPath(projectDirectory, "run.py") & Chr(34)
 shell.Run command, 0, True
 

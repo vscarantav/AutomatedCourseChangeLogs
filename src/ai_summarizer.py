@@ -26,13 +26,13 @@ You are an expert Localization Quality Assurance (QA) Specialist for BYU-Idaho C
 # Context
 - The English text is the absolute source of truth.
 - The Portuguese text is supposed to be a direct, accurate, and structurally identical translation of the English text.
-- Both items are extracted from Canvas Common Cartridge (.imscc) exports (Pages, Syllabus, Assignments, Discussions, Quizzes, or Question Banks) and have been normalized into structured text preserving headings, paragraphs, lists, tables, emphasis, images, embeds, questions/answers, and hyperlinks.
+- Both items are extracted from Canvas Common Cartridge (.imscc) exports (Pages, Syllabus, Assignments, Discussions, Quizzes, Question Banks, or Rubrics) and have been normalized into structured text preserving headings, paragraphs, lists, tables, emphasis, images, embeds, questions/answers, rubric criteria/ratings/points, and hyperlinks.
 - Ignore expected natural language translation differences (idiomatic Portuguese phrasing, grammar, accents).
 - Ignore Canvas-internal export URLs/IDs (such as `$WIKI_REFERENCE$`, `$IMS-CC-FILEBASE$`, internal course/module/page numeric IDs, or Canvas API endpoint paths) when they simply point to the corresponding localized internal page/module/file.
-- Portuguese pages are expected to link to localized Portuguese versions of external documents, videos, forms, textbooks, and files (different document IDs, hosts, or URL section anchors like `#h.xxx`). Do NOT flag a discrepancy solely because an external link URL, document ID, host, or anchor differs between English and Portuguese. DO flag if a hyperlink is completely Missing in Portuguese, an Extra link was added, or the visible link text changes meaning.
+- Portuguese pages are expected to link to localized Portuguese versions of external documents, videos, forms, textbooks, and files (different document IDs, hosts, or URL section anchors like `#h.xxx`). Do NOT flag a discrepancy solely because an external link URL, document ID, host, or anchor differs between English and Portuguese. However, ALWAYS compare the `[Hyperlinks in this item: N]` inventory and every inline `[label](url)` link: if a phrase is a clickable hyperlink in English (e.g., `[Chapter 4 Discussion]([Localized Textbook Link])`) but is plain unlinked text in Portuguese (or the link is absent), you MUST report it as a `Missing` discrepancy (missing hyperlink). Also flag if an `Extra` link was added or the visible link text changes meaning.
 - Ignore ALL page footers (including HTML footer blocks, template version stamps like "Template Version: ...", "Updated Last: ...", "Last Updated: ...", copyright notices, and footer metadata).
-- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino pages, completely ignore the "Release Notes" / "Notas de versão" section.
-- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino pages, the "Course Considerations for Instructor Evaluation" section (heading, introductory text, and table) is intentionally left in English — do NOT flag it for being untranslated; only flag a discrepancy if its actual text or table values differ from the English canon.
+- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino / Plano de Aula pages, completely ignore the "Release Notes" / "Notas de versão" section.
+- On Teaching Notes / Teaching Notes and Outreach / Notas de Ensino / Plano de Aula pages, the "Course Considerations for Instructor Evaluation" section (heading, introductory text, and table) is intentionally left in English — do NOT flag it for being untranslated; only flag a discrepancy if its actual text or table values differ from the English canon.
 - Ignore the `TranslationID` tracking line itself.
 - When quoting text in the `english` and `portuguese` fields, quote clean plain text as seen in Canvas — do NOT include raw Markdown symbols like `##` or `|` table pipes.
 
@@ -75,9 +75,11 @@ FOOTER_TEXT_RE = re.compile(
 )
 
 TEACHING_NOTES_TITLE_RE = re.compile(
-    r"teaching\s+notes|notas\s+de\s+ensino",
+    r"teaching\s+notes|notas\s+de\s+ensino|plano\s+de\s+aula",
     re.I,
 )
+
+MAX_QA_DOC_CHARS = 250000
 
 RELEASE_NOTES_HEADER_RE = re.compile(
     r"^\s*(?:release\s+notes|notas\s+de\s+vers[aã]o)\s*$",
@@ -135,7 +137,11 @@ def _normalize_url_for_qa(href: str) -> str:
     return url
 
 
-def html_to_qa_document(html_content: str, title: str = "") -> str:
+def html_to_qa_document(
+    html_content: str,
+    title: str = "",
+    strip_release_notes: bool = False,
+) -> str:
     """
     Convert a Canvas IMSCC HTML page into clean, structured text that preserves
     headings, paragraphs, lists, tables, links, images, and iframes while
@@ -165,11 +171,12 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
     ) + soup.find_all(attrs={"id": re.compile(r"\bfooter\b", re.I)}):
         footer_el.decompose()
 
-    if TEACHING_NOTES_TITLE_RE.search(title or ""):
+    if strip_release_notes or TEACHING_NOTES_TITLE_RE.search(title or ""):
         _strip_release_notes_sections(soup)
 
     root = soup.body or soup
     lines = []
+    collected_links = []
     if title:
         clean_title = re.sub(
             r"\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
@@ -180,32 +187,36 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
         lines.append(f"Item Title: {clean_title}")
         lines.append("")
 
+    def _render_inline_child(child) -> str:
+        if isinstance(child, NavigableString):
+            return str(child)
+        if not isinstance(child, Tag):
+            return ""
+        name = child.name.lower()
+        if name == "a":
+            label = _inline_text(child).strip()
+            href = _normalize_url_for_qa(child.get("href", ""))
+            if href:
+                collected_links.append((label or "(no text)", href))
+            if href and label:
+                return f"[{label}]({href})"
+            if label:
+                return label
+            if href:
+                return f"({href})"
+            return ""
+        if name == "img":
+            alt = (child.get("alt") or "").strip()
+            return f"[Image: {alt}]" if alt else "[Image]"
+        if name == "iframe":
+            src = _normalize_url_for_qa(child.get("src", ""))
+            return f"[Embed: {src}]" if src else "[Embed]"
+        if name == "br":
+            return " / "
+        return _inline_text(child)
+
     def _inline_text(node) -> str:
-        parts = []
-        for child in node.children:
-            if isinstance(child, NavigableString):
-                parts.append(str(child))
-            elif isinstance(child, Tag):
-                name = child.name.lower()
-                if name == "a":
-                    label = _inline_text(child).strip()
-                    href = _normalize_url_for_qa(child.get("href", ""))
-                    if href and label:
-                        parts.append(f"[{label}]({href})")
-                    elif label:
-                        parts.append(label)
-                    elif href:
-                        parts.append(f"({href})")
-                elif name == "img":
-                    alt = (child.get("alt") or "").strip()
-                    parts.append(f"[Image: {alt}]" if alt else "[Image]")
-                elif name == "iframe":
-                    src = _normalize_url_for_qa(child.get("src", ""))
-                    parts.append(f"[Embed: {src}]" if src else "[Embed]")
-                elif name == "br":
-                    parts.append(" / ")
-                else:
-                    parts.append(_inline_text(child))
+        parts = [_render_inline_child(child) for child in node.children]
         return re.sub(r"\s+", " ", "".join(parts)).strip()
 
     def _walk(node, indent: int = 0) -> None:
@@ -237,10 +248,7 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
                 for ch in li.children:
                     if isinstance(ch, Tag) and ch.name.lower() in {"ul", "ol"}:
                         continue
-                    if isinstance(ch, NavigableString):
-                        text_parts.append(str(ch))
-                    elif isinstance(ch, Tag):
-                        text_parts.append(_inline_text(ch))
+                    text_parts.append(_render_inline_child(ch))
                 li_text = re.sub(r"\s+", " ", "".join(text_parts)).strip()
                 if li_text:
                     lines.append(("  " * indent) + prefix + li_text)
@@ -266,6 +274,8 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
         elif name == "a":
             txt = _inline_text(node)
             href = _normalize_url_for_qa(node.get("href", ""))
+            if href:
+                collected_links.append((txt or "(no text)", href))
             if txt or href:
                 lines.append(("  " * indent) + f"[{txt}]({href})")
         else:
@@ -277,8 +287,13 @@ def html_to_qa_document(html_content: str, title: str = "") -> str:
         line for line in lines
         if line is not None and not FOOTER_TEXT_RE.match(line)
     ]
+    if title:
+        filtered_lines.append("")
+        filtered_lines.append(f"[Hyperlinks in this item: {len(collected_links)}]")
+        for idx, (lbl, href) in enumerate(collected_links, start=1):
+            filtered_lines.append(f'- Link {idx}: "{lbl}" -> {href}')
     doc = "\n".join(filtered_lines).strip()
-    return doc[:30000]
+    return doc[:MAX_QA_DOC_CHARS]
 
 
 def _qti_to_qa_document(qti_xml: str, title: str = "") -> str:
@@ -331,23 +346,79 @@ def _qti_to_qa_document(qti_xml: str, title: str = "") -> str:
                 lines.append(f"  - {choice_txt}{mark}")
         lines.append("")
 
-    return "\n".join(lines).strip()[:30000]
+    return "\n".join(lines).strip()[:MAX_QA_DOC_CHARS]
 
 
-def item_content_to_qa_document(item_kind: str, raw_content: str, title: str = "") -> str:
-    """Normalize any Canvas IMSCC item (page, syllabus, assignment, discussion, quiz, question_bank)."""
+def _rubric_to_qa_document(rubric_xml: str, title: str = "") -> str:
+    """Convert a Canvas course_settings/rubrics.xml <rubric> block into structured QA text."""
+    clean_title = re.sub(
+        r"\s*[—–-]?\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
+        "",
+        html_lib.unescape(title or ""),
+        flags=re.I,
+    ).strip()
+    lines = [f"Rubric: {clean_title}" if clean_title else "Rubric"]
+    pts_m = re.search(r"<points_possible>(.*?)</points_possible>", rubric_xml or "", re.I | re.S)
+    if pts_m:
+        lines.append(f"Total Points Possible: {pts_m.group(1).strip()}")
+    criteria = list(re.finditer(r"<criterion\b[^>]*>(.*?)</criterion>", rubric_xml or "", re.I | re.S))
+    lines.append(f"Criteria Count: {len(criteria)}")
+    lines.append("")
+
+    for idx, c_match in enumerate(criteria, start=1):
+        c_body = c_match.group(1)
+        # Extract criterion-level description/points BEFORE <ratings>
+        before_ratings = re.split(r"<ratings\b", c_body, maxsplit=1, flags=re.I)[0]
+        desc_m = re.search(r"<description>(.*?)</description>", before_ratings, re.I | re.S)
+        long_m = re.search(r"<long_description>(.*?)</long_description>", before_ratings, re.I | re.S)
+        c_pts_m = re.search(r"<points>(.*?)</points>", before_ratings, re.I | re.S)
+        c_desc = html_lib.unescape(desc_m.group(1).strip()) if desc_m else f"Criterion {idx}"
+        c_long = html_lib.unescape(long_m.group(1).strip()) if long_m else ""
+        c_pts = c_pts_m.group(1).strip() if c_pts_m else "?"
+        lines.append(f"Criterion {idx}: {c_desc} ({c_pts} pts)")
+        c_long_clean = re.sub(r"\s+", " ", c_long).strip()
+        if c_long_clean:
+            lines.append(f"  Long Description: {c_long_clean}")
+
+        for r_match in re.finditer(r"<rating\b[^>]*>(.*?)</rating>", c_body, re.I | re.S):
+            r_body = r_match.group(1)
+            r_desc_m = re.search(r"<description>(.*?)</description>", r_body, re.I | re.S)
+            r_long_m = re.search(r"<long_description>(.*?)</long_description>", r_body, re.I | re.S)
+            r_pts_m = re.search(r"<points>(.*?)</points>", r_body, re.I | re.S)
+            r_desc = html_lib.unescape(r_desc_m.group(1).strip()) if r_desc_m else ""
+            r_long = html_lib.unescape(r_long_m.group(1).strip()) if r_long_m else ""
+            r_pts = r_pts_m.group(1).strip() if r_pts_m else "?"
+            r_long_clean = re.sub(r"\s+", " ", r_long).strip()
+            if r_long_clean:
+                lines.append(f"  - {r_desc} ({r_pts} pts): {r_long_clean}")
+            else:
+                lines.append(f"  - {r_desc} ({r_pts} pts)")
+        lines.append("")
+
+    return "\n".join(lines).strip()[:MAX_QA_DOC_CHARS]
+
+
+def item_content_to_qa_document(
+    item_kind: str,
+    raw_content: str,
+    title: str = "",
+    strip_release_notes: bool = False,
+) -> str:
+    """Normalize any Canvas IMSCC item (page, syllabus, assignment, discussion, quiz, question_bank, rubric)."""
     kind = (item_kind or "page").lower()
     if kind == "discussion":
         match = re.search(r"<text\b[^>]*>(.*?)</text>", raw_content or "", re.I | re.S)
         inner_html = html_lib.unescape(match.group(1)) if match else (raw_content or "")
-        return html_to_qa_document(inner_html, title)
+        return html_to_qa_document(inner_html, title, strip_release_notes=strip_release_notes)
     if kind == "quiz":
         match = re.search(r"<description\b[^>]*>(.*?)</description>", raw_content or "", re.I | re.S)
         inner_html = html_lib.unescape(match.group(1)) if match else (raw_content or "")
-        return html_to_qa_document(inner_html, title)
+        return html_to_qa_document(inner_html, title, strip_release_notes=strip_release_notes)
     if kind == "question_bank":
         return _qti_to_qa_document(raw_content or "", title)
-    return html_to_qa_document(raw_content or "", title)
+    if kind == "rubric":
+        return _rubric_to_qa_document(raw_content or "", title)
+    return html_to_qa_document(raw_content or "", title, strip_release_notes=strip_release_notes)
 
 
 def _normalize_discrepancy_type(raw_type: str) -> str:
@@ -439,8 +510,16 @@ def audit_page_localization_parity(
             "error": "GEMINI_API_KEY not found",
         }
 
-    en_doc = item_content_to_qa_document(item_kind, en_html, en_title)
-    pt_doc = item_content_to_qa_document(item_kind, pt_html, pt_title)
+    is_teaching_notes = bool(
+        TEACHING_NOTES_TITLE_RE.search(en_title or "")
+        or TEACHING_NOTES_TITLE_RE.search(pt_title or "")
+    )
+    en_doc = item_content_to_qa_document(
+        item_kind, en_html, en_title, strip_release_notes=is_teaching_notes
+    )
+    pt_doc = item_content_to_qa_document(
+        item_kind, pt_html, pt_title, strip_release_notes=is_teaching_notes
+    )
 
     kind_label = (item_kind or "page").replace("_", " ").title()
     user_prompt = f"""Compare the following BYU-Idaho Canvas course {kind_label} pair (TranslationID: {translation_id or 'N/A'}).
