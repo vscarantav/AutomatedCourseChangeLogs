@@ -1,0 +1,575 @@
+import datetime
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC_DIR = os.path.join(ROOT_DIR, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+from block_history import (
+    course_url_for_seed_date,
+    list_stored_blocks,
+    prune_block_history,
+    read_block_meta,
+    save_course_block_snapshot,
+    seed_block_from_weekly_history,
+    snapshot_dir_for_block,
+)
+from differ import generate_diff_data
+from html_reporter import generate_term_html_report
+from term_report import is_term_report_due, run_term_report, term_report_path
+from term_schedule import (
+    BLOCK_SCHEDULE,
+    active_block_for_week1,
+    format_block_label,
+    normalize_block_id,
+    parse_block_id,
+    previous_term,
+)
+
+
+def _write_snapshot(directory: Path, page_html: str) -> None:
+    wiki = directory / "wiki_content"
+    wiki.mkdir(parents=True, exist_ok=True)
+    (wiki / "lesson-1.html").write_text(
+        f"<html><head><title>Lesson 1</title></head><body>{page_html}</body></html>",
+        encoding="utf-8",
+    )
+
+
+class TestTermSchedule(unittest.TestCase):
+    def test_schedule_contains_all_18_confirmed_mondays(self):
+        self.assertEqual(len(BLOCK_SCHEDULE), 18)
+        for block in BLOCK_SCHEDULE:
+            self.assertEqual(block.start_date.weekday(), 0, f"{block} must start on Monday")
+        self.assertEqual(BLOCK_SCHEDULE[0].start_date, datetime.date(2027, 1, 4))
+        self.assertEqual(BLOCK_SCHEDULE[-1].start_date, datetime.date(2029, 10, 29))
+
+    def test_week1_matching_covers_mon_through_sun(self):
+        mon = active_block_for_week1(datetime.date(2027, 1, 4))
+        wed = active_block_for_week1(datetime.date(2027, 1, 6))
+        sun = active_block_for_week1(datetime.date(2027, 1, 10))
+        self.assertIsNotNone(mon)
+        self.assertEqual(mon.block_id, "2027_Term1")
+        self.assertEqual(mon.previous_block_id, "2026_Term6")
+        self.assertEqual(wed, mon)
+        self.assertEqual(sun, mon)
+
+        # Day before Week 1 and Week 2 Monday must return None
+        self.assertIsNone(active_block_for_week1(datetime.date(2027, 1, 3)))
+        self.assertIsNone(active_block_for_week1(datetime.date(2027, 1, 11)))
+
+    def test_previous_term_and_parsing(self):
+        self.assertEqual(previous_term(2027, 1), (2026, 6))
+        self.assertEqual(previous_term(2027, 2), (2027, 1))
+        self.assertEqual(parse_block_id("2026 Term 6"), (2026, 6))
+        self.assertEqual(parse_block_id("2026 Block 6"), (2026, 6))
+        self.assertEqual(normalize_block_id("2026 term 6"), "2026_Term6")
+        self.assertEqual(format_block_label("2026_Term6"), "2026 Block 6")
+
+
+class TestBlockHistoryAndDiffer(unittest.TestCase):
+    def test_seed_preserves_pre_replacement_course_id(self):
+        course = {
+            "course_code": "GS170",
+            "language": "English",
+            "course_url": "https://byupw.instructure.com/courses/31868",
+            "link_history": [
+                {
+                    "previous_url": "https://byupw.instructure.com/courses/381",
+                    "new_url": "https://byupw.instructure.com/courses/31868",
+                    "approved_at": "2026-12-07T17:48:00+00:00",
+                    "report_week": "2026-12-07",
+                }
+            ],
+        }
+        self.assertEqual(
+            course_url_for_seed_date(course, "2026-11-02"),
+            "https://byupw.instructure.com/courses/381",
+        )
+        self.assertEqual(
+            course_url_for_seed_date(course, "2026-12-14"),
+            "https://byupw.instructure.com/courses/31868",
+        )
+
+    def test_seed_and_prune_keeps_two_newest_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            catalog = {
+                "courses": [
+                    {
+                        "course_code": "BUS105",
+                        "language": "English",
+                        "course_url": "https://byupw.instructure.com/courses/309",
+                    }
+                ]
+            }
+            (root / "data" / "courses.json").write_text(json.dumps(catalog), encoding="utf-8")
+            snap_src = root / "all_course_history" / "BUS105" / "2026-11-02_extracted"
+            _write_snapshot(snap_src, "<p>Initial content</p>")
+
+            result = seed_block_from_weekly_history(tmp, "2026_Term6", "2026-11-02")
+            self.assertEqual(result["seeded"], ["BUS105"])
+            meta = read_block_meta(tmp, "2026_Term6", "BUS105")
+            self.assertEqual(meta["course_id"], "309")
+            self.assertEqual(meta["snapshot_date"], "2026-11-02")
+
+            # Add two newer blocks and prune with keep=2
+            save_course_block_snapshot(tmp, "2027_Term1", catalog["courses"][0], str(snap_src), "2027-01-04")
+            save_course_block_snapshot(tmp, "2027_Term2", catalog["courses"][0], str(snap_src), "2027-03-01")
+            removed = prune_block_history(tmp, keep=2)
+            self.assertEqual(removed, ["2026_Term6"])
+            self.assertEqual(list_stored_blocks(tmp), ["2027_Term1", "2027_Term2"])
+
+    def test_generate_diff_data_update_streak_false_does_not_touch_state_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old_extracted"
+            new_snap = root / "course" / "2027-01-04_extracted"
+            _write_snapshot(old_snap, "<p>Same text</p>")
+            _write_snapshot(new_snap, "<p>Same text</p>")
+
+            state_file = root / "course" / "state.json"
+            state_file.write_text(
+                json.dumps({"zero_changes_streak": 4, "last_current_snapshot": "2026-12-28_extracted"}),
+                encoding="utf-8",
+            )
+
+            data = generate_diff_data(str(old_snap), str(new_snap), "BUS105", update_streak=False)
+            self.assertFalse(data["has_changes"])
+            self.assertEqual(data["zero_changes_streak"], 0)
+
+            after = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(after["zero_changes_streak"], 4)
+            self.assertEqual(after["last_current_snapshot"], "2026-12-28_extracted")
+
+    def test_canvas_default_schema_ignored_everywhere_and_routine_dates_ignored_for_term_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            (old_snap / "g11111111111111111111111111111111").mkdir(parents=True)
+            (new_snap / "g11111111111111111111111111111111").mkdir(parents=True)
+            (old_snap / "course_settings").mkdir(parents=True)
+            (new_snap / "course_settings").mkdir(parents=True)
+
+            # 1) Only Canvas default-false schema additions -> ignored in BOTH weekly & term
+            (old_snap / "course_settings" / "rubrics.xml").write_text(
+                "<rubrics>\n<rubric>\n<title>R1</title>\n</rubric>\n</rubrics>\n",
+                encoding="utf-8",
+            )
+            (new_snap / "course_settings" / "rubrics.xml").write_text(
+                "<rubrics>\n<rubric>\n<title>R1</title>\n<hide_points>false</hide_points>\n</rubric>\n</rubrics>\n",
+                encoding="utf-8",
+            )
+            (old_snap / "g11111111111111111111111111111111" / "assignment_settings.xml").write_text(
+                "<assignment>\n<title>A1</title>\n<due_at>2026-11-01T23:59:59</due_at>\n<available>true</available>\n</assignment>\n",
+                encoding="utf-8",
+            )
+            (new_snap / "g11111111111111111111111111111111" / "assignment_settings.xml").write_text(
+                "<assignment>\n<title>A1</title>\n<due_at>2027-01-15T23:59:59</due_at>\n<available>false</available>\n<rubric_self_assessment_enabled>false</rubric_self_assessment_enabled>\n</assignment>\n",
+                encoding="utf-8",
+            )
+
+            with patch("ai_summarizer.summarize_change", return_value="Date changed."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Dates."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Dates.", "impact": "Low"}):
+                # Weekly: ignores hide_points=false (rubrics.xml unchanged), keeps due_at/available
+                weekly = generate_diff_data(str(old_snap), str(new_snap), "BUS105", update_streak=False)
+                self.assertEqual(weekly["categories"]["rubrics"], [])
+                self.assertEqual(len(weekly["categories"]["assignments"]), 1)
+
+                # Term: ignores BOTH Canvas defaults AND routine due_at/available shifts
+                term = generate_diff_data(
+                    str(old_snap),
+                    str(new_snap),
+                    "BUS105",
+                    update_streak=False,
+                    ignore_routine_dates=True,
+                )
+                self.assertFalse(term["has_changes"])
+                self.assertEqual(term["categories"]["assignments"], [])
+                self.assertEqual(term["categories"]["rubrics"], [])
+
+            # 2) Real toggle to true IS still detected
+            (new_snap / "course_settings" / "rubrics.xml").write_text(
+                "<rubrics>\n<rubric>\n<title>R1</title>\n<hide_points>true</hide_points>\n</rubric>\n</rubrics>\n",
+                encoding="utf-8",
+            )
+            with patch("ai_summarizer.summarize_change", return_value="Hide points enabled."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Rubric updated."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Rubric.", "impact": "Low"}):
+                term_real = generate_diff_data(
+                    str(old_snap),
+                    str(new_snap),
+                    "BUS105",
+                    update_streak=False,
+                    ignore_routine_dates=True,
+                )
+                self.assertTrue(term_real["has_changes"])
+                self.assertEqual(len(term_real["categories"]["rubrics"]), 1)
+
+    def test_external_url_addition_consolidates_three_files_into_external_resources(self):
+        from html_reporter import generate_html_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            (old_snap / "course_settings").mkdir(parents=True)
+            (new_snap / "course_settings").mkdir(parents=True)
+
+            old_manifest = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<manifest xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1">\n'
+                '  <organizations><organization identifier="org_1"><item identifier="LearningModules">\n'
+                '    <item identifier="mod_1"><title>Instructor Resources</title>\n'
+                '      <item identifier="item_existing" identifierref="res_existing"><title>Guide</title></item>\n'
+                '    </item>\n'
+                '  </item></organization></organizations>\n'
+                '  <resources>\n'
+                '    <resource identifier="res_existing" type="webcontent"><file href="wiki_content/guide.html"/></resource>\n'
+                '  </resources>\n'
+                '</manifest>\n'
+            )
+            new_manifest = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<manifest xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1">\n'
+                '  <organizations><organization identifier="org_1"><item identifier="LearningModules">\n'
+                '    <item identifier="mod_1"><title>Instructor Resources</title>\n'
+                '      <item identifier="item_ext_1" identifierref="res_ext_1"><title>Instructor Dashboard</title></item>\n'
+                '      <item identifier="item_existing" identifierref="res_existing"><title>Guide</title></item>\n'
+                '    </item>\n'
+                '  </item></organization></organizations>\n'
+                '  <resources>\n'
+                '    <resource identifier="res_existing" type="webcontent"><file href="wiki_content/guide.html"/></resource>\n'
+                '    <resource identifier="res_ext_1" type="imswl_xmlv1p1"><file href="res_ext_1.xml"/></resource>\n'
+                '  </resources>\n'
+                '</manifest>\n'
+            )
+            old_mod = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<modules><module identifier="mod_1"><title>Instructor Resources</title><items>\n'
+                '  <item identifier="item_existing"><title>Guide</title><position>1</position><workflow_state>unpublished</workflow_state></item>\n'
+                '</items></module></modules>\n'
+            )
+            new_mod = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<modules><module identifier="mod_1"><title>Instructor Resources</title><items>\n'
+                '  <item identifier="item_ext_1"><content_type>ExternalUrl</content_type><workflow_state>unpublished</workflow_state><title>Instructor Dashboard</title><url>https://example.edu/dashboard</url><position>1</position></item>\n'
+                '  <item identifier="item_existing"><title>Guide</title><position>2</position><workflow_state>unpublished</workflow_state></item>\n'
+                '</items></module></modules>\n'
+            )
+            weblink = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<webLink xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imswl_v1p1">\n'
+                '  <title>Instructor Dashboard</title>\n'
+                '  <url href="https://example.edu/dashboard"/>\n'
+                '</webLink>\n'
+            )
+
+            (old_snap / "imsmanifest.xml").write_text(old_manifest, encoding="utf-8")
+            (new_snap / "imsmanifest.xml").write_text(new_manifest, encoding="utf-8")
+            (old_snap / "course_settings" / "module_meta.xml").write_text(old_mod, encoding="utf-8")
+            (new_snap / "course_settings" / "module_meta.xml").write_text(new_mod, encoding="utf-8")
+            (new_snap / "res_ext_1.xml").write_text(weblink, encoding="utf-8")
+
+            with patch("ai_summarizer.summarize_change", return_value="Added Instructor Dashboard external link."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Added external link."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Added dashboard link.", "impact": "Low"}):
+                diff = generate_diff_data(str(old_snap), str(new_snap), "BUS117", update_streak=False)
+
+            # 3 Canvas files collapse into 1 External Resources item!
+            self.assertTrue(diff["has_changes"])
+            self.assertEqual(len(diff["categories"]["external_resources"]), 1)
+            self.assertEqual(diff["categories"]["manifest"], [])
+            self.assertEqual(diff["categories"]["course_settings"], [])
+            self.assertEqual(diff["categories"]["other"], [])
+            ext_item = diff["categories"]["external_resources"][0]
+            self.assertEqual(ext_item["file_title"], "Instructor Dashboard")
+            self.assertEqual(ext_item["status"], "Added")
+            self.assertTrue(any("https://example.edu/dashboard" in l for l in ext_item["diff_lines"]))
+
+            # Both weekly and block HTML reports render the new External Resources category
+            diff["designer"] = "Designer A"
+            diff["language"] = "English"
+            weekly_html = generate_html_report("2026-12-07", [diff])
+            block_html = generate_term_html_report([diff], {"report_date": "2026-12-07", "block_id": "2027_Term1"})
+            self.assertIn("External Resources (1 change)", block_html)
+            self.assertIn("External Resources (1 changes)", weekly_html)
+
+            # Verify Portuguese course items render localized UI labels
+            pt_diff = dict(diff)
+            pt_diff["course_name"] = "BUS117-PT"
+            pt_diff["language"] = "Portuguese"
+            pt_diff["comparison"] = {"previous_date": "2026-11-02", "current_date": "2026-12-07"}
+            pt_block_html = generate_term_html_report([pt_diff], {"report_date": "2026-12-07", "block_id": "2027_Term1"})
+            self.assertIn("Versões do curso comparadas:", pt_block_html)
+            self.assertIn("Recursos Externos (1 alteração)", pt_block_html)
+            self.assertIn(">Adicionado<", pt_block_html)
+            self.assertIn(">Recurso Externo<", pt_block_html)
+            self.assertIn("<strong>Resumo de IA:</strong>", pt_block_html)
+            self.assertIn("Impacto: Baixo", pt_block_html)
+
+            # Unrelated edit in module_meta.xml alongside external URL is still preserved!
+            new_mod_with_edit = new_mod.replace(
+                "<title>Guide</title><position>2</position><workflow_state>unpublished</workflow_state>",
+                "<title>Guide</title><position>2</position><workflow_state>published</workflow_state>",
+            )
+            (new_snap / "course_settings" / "module_meta.xml").write_text(new_mod_with_edit, encoding="utf-8")
+            with patch("ai_summarizer.summarize_change", return_value="Updated."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Updated."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Updated.", "impact": "Low"}):
+                diff2 = generate_diff_data(str(old_snap), str(new_snap), "BUS117", update_streak=False)
+
+            self.assertEqual(len(diff2["categories"]["external_resources"]), 1)
+            self.assertEqual(len(diff2["categories"]["course_settings"]), 1)
+            self.assertEqual(diff2["categories"]["manifest"], [])
+
+
+class TestTermReportPipelineAndHtml(unittest.TestCase):
+    def test_scheduled_run_skips_replaced_master_prunes_and_sets_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            catalog = {
+                "courses": [
+                    {
+                        "course_code": "BUS105",
+                        "language": "English",
+                        "course_designer": "Designer A",
+                        "course_url": "https://byupw.instructure.com/courses/309",
+                    },
+                    {
+                        "course_code": "BUS105-PT",
+                        "language": "Portuguese",
+                        "course_designer": "Designer B",
+                        "course_url": "https://byupw.instructure.com/courses/409",
+                    },
+                    {
+                        "course_code": "GS170",
+                        "language": "English",
+                        "course_designer": "Designer A",
+                        "course_url": "https://byupw.instructure.com/courses/31868",
+                        "link_history": [
+                            {
+                                "previous_url": "https://byupw.instructure.com/courses/381",
+                                "new_url": "https://byupw.instructure.com/courses/31868",
+                                "approved_at": "2026-12-07T17:48:00+00:00",
+                                "report_week": "2026-12-07",
+                            }
+                        ],
+                    },
+                ]
+            }
+            (root / "data" / "courses.json").write_text(json.dumps(catalog), encoding="utf-8")
+
+            # Seed an older block (2026_Term5) + previous block (2026_Term6)
+            old_bus = root / "all_course_history" / "BUS105" / "2026-11-02_extracted"
+            old_bus_pt = root / "all_course_history" / "BUS105-PT" / "2026-11-02_extracted"
+            old_gs = root / "all_course_history" / "GS170" / "2026-11-02_extracted"
+            _write_snapshot(old_bus, "<p>Old English syllabus details</p>")
+            _write_snapshot(old_bus_pt, "<p>Conteudo antigo</p>")
+            _write_snapshot(old_gs, "<p>Archived GS170</p>")
+
+            seed_block_from_weekly_history(tmp, "2026_Term5", "2026-11-02")
+            seed_block_from_weekly_history(tmp, "2026_Term6", "2026-11-02")
+
+            # Current Week 1 (2027-01-04) Master snapshots
+            new_bus = root / "all_course_history" / "BUS105" / "2027-01-04_extracted"
+            new_bus_pt = root / "all_course_history" / "BUS105-PT" / "2027-01-04_extracted"
+            new_gs = root / "all_course_history" / "GS170" / "canvas-31868-r1" / "2027-01-04_extracted"
+            _write_snapshot(new_bus, "<p>Updated English syllabus details with new rubric</p>")
+            _write_snapshot(new_bus_pt, "<p>Conteudo antigo</p>")
+            _write_snapshot(new_gs, "<p>Brand new GS170 Master</p>")
+
+            run_day = datetime.date(2027, 1, 5)  # Tuesday of Week 1 (missed Monday!)
+            due = is_term_report_due(tmp, day=run_day)
+            self.assertIsNotNone(due)
+            self.assertEqual(due.block_id, "2027_Term1")
+
+            with patch("ai_summarizer.summarize_change", return_value="Updated lesson text."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Page updates."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Syllabus updated.", "impact": "Medium"}):
+                out_path = run_term_report(
+                    tmp,
+                    block=due,
+                    fetch_missing_masters=False,
+                    day=run_day,
+                )
+
+            self.assertEqual(out_path, term_report_path(tmp, "2027_Term1"))
+            self.assertTrue(os.path.isfile(out_path))
+            # Now idempotent: no longer due on later logins that week
+            self.assertIsNone(is_term_report_due(tmp, day=datetime.date(2027, 1, 6)))
+
+            # 2-block retention: 2026_Term5 pruned, 2026_Term6 and 2027_Term1 retained
+            self.assertEqual(list_stored_blocks(tmp), ["2026_Term6", "2027_Term1"])
+            self.assertIsNotNone(snapshot_dir_for_block(tmp, "2027_Term1", "GS170"))
+
+            html_text = Path(out_path).read_text(encoding="utf-8")
+            body_html = html_text.split("<body>", 1)[1]
+            # Included controls & data
+            self.assertIn('id="courseFilterInput"', body_html)
+            self.assertIn('id="courseFilterList"', body_html)
+            self.assertIn("setLanguageFilter('English'", body_html)
+            self.assertIn("setLanguageFilter('Portuguese'", body_html)
+            # Sidebar below top banner with 2027 Block options + live index script
+            self.assertIn('class="term-sidebar"', body_html)
+            self.assertLess(body_html.index('</header>'), body_html.index('class="term-sidebar"'))
+            sidebar_nav = body_html.split('<nav id="term-sidebar-nav"', 1)[1].split('</nav>', 1)[0]
+            self.assertIn("2027 Block 1", sidebar_nav)
+            self.assertIn("2027 Block 2", sidebar_nav)
+            self.assertNotIn("2028 Block 1", sidebar_nav)
+            self.assertNotIn("2029 Block 1", sidebar_nav)
+            self.assertNotIn("Upcoming", sidebar_nav)
+            self.assertNotIn("Preview", sidebar_nav)
+            self.assertNotIn("Select a block to view", body_html)
+            self.assertIn('src="term_reports_index.js"', body_html)
+            self.assertTrue((root / "reports" / "term_reports_index.js").is_file())
+            self.assertIn("BUS105", body_html)
+            self.assertIn("BUS105-PT", body_html)
+            # GS170 replaced Master -> listed in skipped/new baselines, not diffed as changed
+            self.assertIn("Master course link changed since 2026 Block 6", body_html)
+            self.assertNotIn("comparison-heading-subtitle", body_html)
+            self.assertIn("Course Update Report", body_html)
+            self.assertIn("Reports by Block", body_html)
+            self.assertIn('<h2 id="ui-changes-heading" class="course-changes-heading">Course Changes</h2>', body_html)
+            self.assertIn("Compared Course snapshots:", body_html)
+            self.assertIn("Versões do curso comparadas:", body_html)
+            self.assertIn("Nenhuma alteração significativa de conteúdo detectada entre os blocos.", body_html)
+            self.assertIn("Relatório de Atualizações de Cursos", html_text)
+            # Omitted weekly-only elements
+            self.assertNotIn('id="designerFilter"', body_html)
+            self.assertNotIn("Designer A", body_html)
+            self.assertNotIn('id="parity-tab"', body_html)
+            self.assertNotIn("Language Parity Audit", body_html)
+            self.assertNotIn('id="link-issues-header"', body_html)
+            self.assertNotIn("Maintenance Recommendation", body_html)
+            self.assertNotIn("attribution-known", body_html)
+
+    def test_sample_run_does_not_mutate_or_prune_block_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            catalog = {
+                "courses": [
+                    {
+                        "course_code": f"C{i}",
+                        "language": "English",
+                        "course_url": f"https://byupw.instructure.com/courses/{100 + i}",
+                    }
+                    for i in range(1, 5)
+                ]
+            }
+            (root / "data" / "courses.json").write_text(json.dumps(catalog), encoding="utf-8")
+            for i in range(1, 5):
+                old_s = root / "all_course_history" / f"C{i}" / "2026-11-02_extracted"
+                new_s = root / "all_course_history" / f"C{i}" / "2026-12-07_extracted"
+                _write_snapshot(old_s, f"<p>Old {i}</p>")
+                _write_snapshot(new_s, f"<p>New {i}</p>")
+
+            seed_block_from_weekly_history(tmp, "2026_Term4", "2026-11-02")
+            seed_block_from_weekly_history(tmp, "2026_Term5", "2026-11-02")
+            seed_block_from_weekly_history(tmp, "2026_Term6", "2026-11-02")
+
+            with patch("ai_summarizer.summarize_change", return_value="Changed."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Category."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Summary.", "impact": "Low"}):
+                out_path = run_term_report(
+                    tmp,
+                    prev_block="2026_Term6",
+                    sample_size=2,
+                    sample_seed=42,
+                    fetch_missing_masters=False,
+                    day=datetime.date(2026, 12, 7),
+                )
+
+            self.assertIn("_sample_", os.path.basename(out_path))
+            # Sample run must NOT prune block_history
+            self.assertEqual(list_stored_blocks(tmp), ["2026_Term4", "2026_Term5", "2026_Term6"])
+            html_text = Path(out_path).read_text(encoding="utf-8")
+            self.assertIn("Course Update Report", html_text)
+            self.assertNotIn("Sample Test Run", html_text)
+            self.assertIn('id="term-sidebar-panel"', html_text)
+
+    def test_portuguese_courses_request_portuguese_ai_summaries(self):
+        import ai_summarizer
+
+        captured_prompts = []
+
+        def fake_gen(api_key, prompt):
+            captured_prompts.append(prompt)
+            if "Impact:" in prompt:
+                return "Impact: Low\nSummary: O texto da aula foi atualizado."
+            return "O texto da aula foi atualizado."
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+             patch.object(ai_summarizer, "_generate_content", side_effect=fake_gen):
+            s1 = ai_summarizer.summarize_change("Texto", ["-a", "+b"], "lesson.html", summary_language="Portuguese")
+            s2 = ai_summarizer.summarize_category_changes("Pages", [s1, "Outra mudança."], summary_language="Portuguese")
+            s3 = ai_summarizer.summarize_course_changes([s1, s2], summary_language="Portuguese", timeframe="term")
+
+        self.assertEqual(len(captured_prompts), 3)
+        for prompt in captured_prompts:
+            self.assertIn("Brazilian Portuguese", prompt)
+        self.assertIn("this block", captured_prompts[2])
+        self.assertIn("neste bloco", captured_prompts[2])
+        self.assertNotIn("this week.", captured_prompts[2])
+        self.assertEqual(s3["impact"], "Low")
+        self.assertEqual(s3["summary"], "O texto da aula foi atualizado.")
+
+        # Verify term_report passes Portuguese for -PT courses and English for EN courses
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            catalog = {
+                "courses": [
+                    {
+                        "course_code": "BUS105",
+                        "language": "English",
+                        "course_url": "https://byupw.instructure.com/courses/309",
+                    },
+                    {
+                        "course_code": "BUS105-PT",
+                        "language": "Portuguese",
+                        "course_url": "https://byupw.instructure.com/courses/409",
+                    },
+                ]
+            }
+            (root / "data" / "courses.json").write_text(json.dumps(catalog), encoding="utf-8")
+            for code in ("BUS105", "BUS105-PT"):
+                _write_snapshot(root / "all_course_history" / code / "2026-11-02_extracted", "<p>Old content</p>")
+                _write_snapshot(root / "all_course_history" / code / "2026-12-07_extracted", "<p>Updated longer content</p>")
+            seed_block_from_weekly_history(tmp, "2026_Term6", "2026-11-02")
+
+            langs_seen = []
+
+            def track_change(page_content, diff_lines, filename, summary_language="English"):
+                langs_seen.append(summary_language)
+                return "Resumo" if summary_language == "Portuguese" else "Summary"
+
+            with patch("ai_summarizer.summarize_change", side_effect=track_change), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Cat"), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Course", "impact": "Low"}):
+                run_term_report(
+                    tmp,
+                    prev_block="2026_Term6",
+                    courses=catalog["courses"],
+                    fetch_missing_masters=False,
+                    day=datetime.date(2026, 12, 7),
+                )
+
+            self.assertEqual(langs_seen, ["English", "Portuguese"])
+
+
+if __name__ == "__main__":
+    unittest.main()

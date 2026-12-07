@@ -6,6 +6,34 @@ import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
 
 
+CANVAS_DEFAULT_SCHEMA_RE = re.compile(
+    r"^<(?:rubric_self_assessment_enabled|hide_points)>\s*false\s*</(?:rubric_self_assessment_enabled|hide_points)>$",
+    re.IGNORECASE,
+)
+
+ROUTINE_DATE_XML_TAGS = (
+    "due_at",
+    "unlock_at",
+    "lock_at",
+    "all_day",
+    "all_day_date",
+    "available",
+    "available_from",
+    "available_until",
+    "delayed_post_at",
+    "start_at",
+    "conclude_at",
+    "todo_date",
+    "lomimscc:dateTime",
+    "dateTime",
+)
+_ROUTINE_TAG_ALT = "|".join(ROUTINE_DATE_XML_TAGS)
+ROUTINE_DATE_XML_RE = re.compile(
+    rf"^<(?:(?:{_ROUTINE_TAG_ALT})\b[^>]*(?:/>|>.*?</(?:{_ROUTINE_TAG_ALT})>))$",
+    re.IGNORECASE,
+)
+
+
 def _manifest_resource_categories(snapshot_dir):
     """Maps IMSCC resource files to report categories using manifest types."""
     manifest_path = os.path.join(snapshot_dir, "imsmanifest.xml")
@@ -16,6 +44,7 @@ def _manifest_resource_categories(snapshot_dir):
         "imsdt_xmlv1p1": "discussions",
         "imsqti_xmlv1p2/imscc_xmlv1p1/assessment": "quizzes_banks",
         "associatedcontent/imscc_xmlv1p1/learning-application-resource": "assignments",
+        "imswl_xmlv1p1": "external_resources",
         "webcontent": "files_media",
     }
     categories = {}
@@ -37,6 +66,179 @@ def _manifest_resource_categories(snapshot_dir):
             if href:
                 categories[href.replace("\\", "/")] = category
     return categories
+
+def _xml_local_tag(tag):
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _extract_external_resources(snapshot_dir):
+    """
+    Index Canvas IMSCC External URL resources (type='imswl_xmlv1p1') by relative href,
+    combining imsmanifest.xml, course_settings/module_meta.xml, and the webLink XML file.
+    """
+    if not snapshot_dir or not os.path.isdir(snapshot_dir):
+        return {}
+
+    manifest_path = os.path.join(snapshot_dir, "imsmanifest.xml")
+    if not os.path.isfile(manifest_path):
+        return {}
+
+    try:
+        manifest_root = ET.parse(manifest_path).getroot()
+    except (ET.ParseError, OSError):
+        return {}
+
+    by_res_id = {}
+    for el in manifest_root.iter():
+        if _xml_local_tag(el.tag) != "resource" or el.get("type") != "imswl_xmlv1p1":
+            continue
+        res_id = el.get("identifier") or ""
+        href = ""
+        for child in el:
+            if _xml_local_tag(child.tag) == "file" and child.get("href"):
+                href = child.get("href").replace("\\", "/")
+                break
+        if res_id and href:
+            by_res_id[res_id] = {
+                "resource_id": res_id,
+                "href": href,
+                "item_ids": set(),
+                "module_ids": set(),
+                "module_titles": [],
+                "title": "",
+                "url": "",
+                "workflow_state": "",
+            }
+
+    if not by_res_id:
+        return {}
+
+    item_to_res = {}
+    for el in manifest_root.iter():
+        if _xml_local_tag(el.tag) != "item":
+            continue
+        ref = el.get("identifierref") or ""
+        if ref in by_res_id:
+            item_id = el.get("identifier") or ""
+            if item_id:
+                by_res_id[ref]["item_ids"].add(item_id)
+                item_to_res[item_id] = ref
+            for child in el:
+                if _xml_local_tag(child.tag) == "title" and (child.text or "").strip():
+                    by_res_id[ref]["title"] = child.text.strip()
+
+    module_meta_path = os.path.join(snapshot_dir, "course_settings", "module_meta.xml")
+    if os.path.isfile(module_meta_path):
+        try:
+            mod_root = ET.parse(module_meta_path).getroot()
+            for mod in mod_root.iter():
+                if _xml_local_tag(mod.tag) != "module":
+                    continue
+                mod_id = mod.get("identifier") or ""
+                mod_title = ""
+                items_el = None
+                for child in mod:
+                    tag = _xml_local_tag(child.tag)
+                    if tag == "title" and (child.text or "").strip():
+                        mod_title = child.text.strip()
+                    elif tag == "items":
+                        items_el = child
+                if items_el is None:
+                    continue
+                for item in items_el:
+                    if _xml_local_tag(item.tag) != "item":
+                        continue
+                    item_id = item.get("identifier") or ""
+                    res_id = item_to_res.get(item_id)
+                    if not res_id:
+                        continue
+                    rec = by_res_id[res_id]
+                    if mod_id:
+                        rec["module_ids"].add(mod_id)
+                    if mod_title and mod_title not in rec["module_titles"]:
+                        rec["module_titles"].append(mod_title)
+                    for field in item:
+                        ftag = _xml_local_tag(field.tag)
+                        ftext = (field.text or "").strip()
+                        if ftag == "title" and ftext:
+                            rec["title"] = ftext
+                        elif ftag == "url" and ftext:
+                            rec["url"] = ftext
+                        elif ftag == "workflow_state" and ftext:
+                            rec["workflow_state"] = ftext
+        except (ET.ParseError, OSError):
+            pass
+
+    result = {}
+    for rec in by_res_id.values():
+        xml_path = os.path.join(snapshot_dir, rec["href"])
+        if os.path.isfile(xml_path):
+            try:
+                wl_root = ET.parse(xml_path).getroot()
+                for child in wl_root.iter():
+                    ctag = _xml_local_tag(child.tag)
+                    if ctag == "title" and (child.text or "").strip() and not rec["title"]:
+                        rec["title"] = child.text.strip()
+                    elif ctag == "url" and child.get("href") and not rec["url"]:
+                        rec["url"] = child.get("href").strip()
+            except (ET.ParseError, OSError):
+                pass
+        result[rec["href"]] = rec
+
+    return result
+
+
+def _strip_absorbed_external_xml_lines(
+    file_path,
+    *,
+    item_ids,
+    resource_ids,
+    affected_module_ids,
+    is_module_meta=False,
+):
+    """
+    Remove XML blocks belonging to consolidated external resources (and sibling
+    <position> shifts inside affected modules) so redundant manifest/module_meta
+    boilerplate is absorbed while unrelated edits remain intact.
+    """
+    try:
+        root = ET.parse(file_path).getroot()
+    except (ET.ParseError, OSError):
+        return _get_xml_text_content(file_path)
+
+    def _prune(parent):
+        for child in list(parent):
+            tag = _xml_local_tag(child.tag)
+            cid = child.get("identifier") or ""
+            cref = child.get("identifierref") or ""
+            if tag == "item" and (cid in item_ids or cref in resource_ids):
+                parent.remove(child)
+                continue
+            if tag == "resource" and cid in resource_ids:
+                parent.remove(child)
+                continue
+            _prune(child)
+
+    _prune(root)
+
+    if is_module_meta and affected_module_ids:
+        for mod in root.iter():
+            if _xml_local_tag(mod.tag) != "module":
+                continue
+            if (mod.get("identifier") or "") not in affected_module_ids:
+                continue
+            for item in mod.iter():
+                if _xml_local_tag(item.tag) != "item":
+                    continue
+                for child in list(item):
+                    if _xml_local_tag(child.tag) == "position":
+                        item.remove(child)
+
+    serialized = ET.tostring(root, encoding="unicode")
+    # Split tags onto distinct lines for clean line-by-line diffing
+    serialized = re.sub(r">\s*<", ">\n<", serialized)
+    return [line.strip() for line in serialized.splitlines() if line.strip()]
+
 
 def _get_xml_text_content(file_path):
     """Parses XML/HTML and returns text. HTML is stripped of tags, XML retains tags for schema readability."""
@@ -73,7 +275,15 @@ def get_semantic_labels(diff_lines):
                 
     return sorted(list(labels))
 
-def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
+def generate_diff_data(
+    old_dir: str,
+    new_dir: str,
+    course_id: str,
+    update_streak: bool = True,
+    summary_language: str = "English",
+    summary_timeframe: str = "week",
+    ignore_routine_dates: bool = False,
+):
     """
     Compares two directories recursively and returns a structured dictionary of differences.
     """
@@ -92,6 +302,7 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
             "course_settings": [],
             "rubrics": [],
             "discussions": [],
+            "external_resources": [],
             "files_media": [],
             "other": []
         }
@@ -100,6 +311,84 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
     if not old_dir or not os.path.exists(old_dir):
         data["is_new"] = True
         return data
+
+    old_external = _extract_external_resources(old_dir)
+    new_external = _extract_external_resources(new_dir)
+    absorbed_ext_hrefs = set()
+    absorbed_ext_item_ids = set()
+    absorbed_ext_resource_ids = set()
+    absorbed_ext_module_ids = set()
+
+    def _ext_signature(rec):
+        return (
+            rec.get("title") or "",
+            rec.get("url") or "",
+            rec.get("workflow_state") or "",
+            tuple(rec.get("module_titles") or []),
+        )
+
+    def _format_ext_lines(rec, prefix):
+        lines = []
+        title = rec.get("title") or rec.get("href") or "External Resource"
+        lines.append(f"{prefix}External Resource: {title}")
+        if rec.get("url"):
+            lines.append(f"{prefix}URL: {rec['url']}")
+        if rec.get("module_titles"):
+            state = f" ({rec['workflow_state']})" if rec.get("workflow_state") else ""
+            lines.append(f"{prefix}Module: {', '.join(rec['module_titles'])}{state}")
+        elif rec.get("workflow_state"):
+            lines.append(f"{prefix}State: {rec['workflow_state']}")
+        return lines
+
+    for href in sorted(set(old_external.keys()) | set(new_external.keys())):
+        old_rec = old_external.get(href)
+        new_rec = new_external.get(href)
+        if old_rec and new_rec and _ext_signature(old_rec) == _ext_signature(new_rec):
+            continue
+
+        if new_rec and not old_rec:
+            status = "Added"
+            active_rec = new_rec
+            diff_lines = ["--- Previous", "+++ Current"] + _format_ext_lines(new_rec, "+")
+        elif old_rec and not new_rec:
+            status = "Deleted"
+            active_rec = old_rec
+            diff_lines = ["--- Previous", "+++ Current"] + _format_ext_lines(old_rec, "-")
+        else:
+            status = "Modified"
+            active_rec = new_rec
+            diff_lines = (
+                ["--- Previous", "+++ Current"]
+                + _format_ext_lines(old_rec, "-")
+                + _format_ext_lines(new_rec, "+")
+            )
+
+        absorbed_ext_hrefs.add(href)
+        for rec in (old_rec, new_rec):
+            if not rec:
+                continue
+            if rec.get("resource_id"):
+                absorbed_ext_resource_ids.add(rec["resource_id"])
+            absorbed_ext_item_ids.update(rec.get("item_ids") or set())
+            absorbed_ext_module_ids.update(rec.get("module_ids") or set())
+
+        from ai_summarizer import summarize_change
+        context_text = "\n".join(_format_ext_lines(active_rec, ""))
+        ai_summary = summarize_change(
+            context_text,
+            diff_lines,
+            active_rec.get("title") or href,
+            summary_language=summary_language,
+        )
+        data["categories"]["external_resources"].append({
+            "file_path": href,
+            "file_title": active_rec.get("title") or href,
+            "status": status,
+            "labels": ["External Resource"],
+            "diff_lines": diff_lines,
+            "ai_summary": ai_summary,
+        })
+        data["has_changes"] = True
         
     dcmp = filecmp.dircmp(old_dir, new_dir)
     
@@ -154,13 +443,22 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
             
     def process_dircmp(cmp_obj, current_path=""):
         for name in cmp_obj.right_only:
-            add_change(os.path.join(current_path, name), "Added")
+            rel_path = os.path.join(current_path, name)
+            if rel_path.replace("\\", "/") in absorbed_ext_hrefs:
+                continue
+            add_change(rel_path, "Added")
             
         for name in cmp_obj.left_only:
-            add_change(os.path.join(current_path, name), "Deleted")
+            rel_path = os.path.join(current_path, name)
+            if rel_path.replace("\\", "/") in absorbed_ext_hrefs:
+                continue
+            add_change(rel_path, "Deleted")
             
         for name in cmp_obj.diff_files:
             file_path = os.path.join(current_path, name)
+            normalized_fp = file_path.replace("\\", "/")
+            if normalized_fp in absorbed_ext_hrefs:
+                continue
             diff_lines = []
             labels = []
             status = "Modified (Binary/Metadata)"
@@ -183,6 +481,10 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
                                 continue
                             if 'require_lockdown_browser' in l:
                                 continue
+                            if CANVAS_DEFAULT_SCHEMA_RE.match(l):
+                                continue
+                            if ignore_routine_dates and ROUTINE_DATE_XML_RE.match(l):
+                                continue
                             if uuid_pattern.match(l):
                                 continue
                             if canvas_id_pattern.match(l):
@@ -191,9 +493,32 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
                                 continue
                             cleaned.append(l)
                         return cleaned
-                        
-                    lines1 = clean_lines(_get_xml_text_content(old_file))
-                    lines2 = clean_lines(_get_xml_text_content(new_file))
+
+                    if (
+                        (absorbed_ext_item_ids or absorbed_ext_resource_ids)
+                        and normalized_fp in {"imsmanifest.xml", "course_settings/module_meta.xml"}
+                    ):
+                        is_mod_meta = normalized_fp == "course_settings/module_meta.xml"
+                        raw1 = _strip_absorbed_external_xml_lines(
+                            old_file,
+                            item_ids=absorbed_ext_item_ids,
+                            resource_ids=absorbed_ext_resource_ids,
+                            affected_module_ids=absorbed_ext_module_ids,
+                            is_module_meta=is_mod_meta,
+                        )
+                        raw2 = _strip_absorbed_external_xml_lines(
+                            new_file,
+                            item_ids=absorbed_ext_item_ids,
+                            resource_ids=absorbed_ext_resource_ids,
+                            affected_module_ids=absorbed_ext_module_ids,
+                            is_module_meta=is_mod_meta,
+                        )
+                    else:
+                        raw1 = _get_xml_text_content(old_file)
+                        raw2 = _get_xml_text_content(new_file)
+
+                    lines1 = clean_lines(raw1)
+                    lines2 = clean_lines(raw2)
                     
                     diff = list(difflib.unified_diff(
                         lines1,
@@ -211,7 +536,9 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
                     
                     from ai_summarizer import summarize_change
                     page_content = "\n".join(lines2)
-                    ai_summary = summarize_change(page_content, diff, name)
+                    ai_summary = summarize_change(
+                        page_content, diff, name, summary_language=summary_language
+                    )
                     
                     # Trim extremely long diffs for display
                     if len(diff) > 30:
@@ -239,6 +566,7 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
         "course_settings": "Course Settings",
         "rubrics": "Rubrics",
         "discussions": "Discussions",
+        "external_resources": "External Resources",
         "files_media": "Files & Media",
         "other": "Other Files",
     }
@@ -254,7 +582,9 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
             try:
                 from ai_summarizer import summarize_category_changes
                 data["category_ai_summaries"][cat_key] = summarize_category_changes(
-                    category_titles.get(cat_key, cat_key), cat_summaries
+                    category_titles.get(cat_key, cat_key),
+                    cat_summaries,
+                    summary_language=summary_language,
                 )
             except Exception:
                 pass
@@ -262,13 +592,21 @@ def generate_diff_data(old_dir: str, new_dir: str, course_id: str):
     if all_file_summaries:
         try:
             from ai_summarizer import summarize_course_changes
-            course_ai_data = summarize_course_changes(all_file_summaries)
+            course_ai_data = summarize_course_changes(
+                all_file_summaries,
+                summary_language=summary_language,
+                timeframe=summary_timeframe,
+            )
             data["course_ai_summary"] = course_ai_data.get("summary", "")
             data["course_ai_impact"] = course_ai_data.get("impact", "N/A")
         except Exception:
             pass
     
     # Per-course zero-change streak (counts each distinct weekly snapshot once)
+    if not update_streak:
+        data["zero_changes_streak"] = 0
+        return data
+
     course_dir = os.path.dirname(new_dir)
     state_file = os.path.join(course_dir, 'state.json')
     current_snapshot = os.path.basename(new_dir)

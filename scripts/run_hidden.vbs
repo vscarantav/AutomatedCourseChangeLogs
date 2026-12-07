@@ -24,9 +24,16 @@ Sub ReopenPendingReview()
     End If
 End Sub
 
-' The Startup shortcut is opened at every login. Only continue on Monday.
+' Run the Term Master-vs-Master report on the first login during Week 1 of any block
+' (even if Monday was missed). Outside Week 1 or once generated, this exits immediately.
+Sub RunTermReportIfDue()
+    shell.Run command & " --term-report-if-due", 0, True
+End Sub
+
+' The Startup shortcut is opened at every login. Only run the weekly job on Monday.
 If Weekday(Date, vbMonday) <> 1 Then
     ReopenPendingReview
+    RunTermReportIfDue
     WScript.Quit 0
 End If
 
@@ -43,6 +50,7 @@ End If
 
 If lastRunStamp = todayStamp Then
     ReopenPendingReview
+    RunTermReportIfDue
     WScript.Quit 0
 End If
 

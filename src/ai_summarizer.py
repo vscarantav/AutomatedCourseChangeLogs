@@ -562,7 +562,20 @@ def _generate_content(api_key: str, prompt: str) -> str:
     )
     return (response.text or "").strip()
 
-def summarize_change(page_content: str, diff_lines: list, filename: str) -> str:
+def _summary_language_instruction(summary_language: str) -> str:
+    """Return an explicit output-language instruction when Portuguese summaries are requested."""
+    lang = str(summary_language or "English").strip().lower()
+    if lang.startswith("port"):
+        return " Write the summary text in natural, professional Brazilian Portuguese (pt-BR)."
+    return ""
+
+
+def summarize_change(
+    page_content: str,
+    diff_lines: list,
+    filename: str,
+    summary_language: str = "English",
+) -> str:
     """
     Uses Gemini API to summarize the change given the page context and the diff.
     """
@@ -574,6 +587,7 @@ def summarize_change(page_content: str, diff_lines: list, filename: str) -> str:
         # We limit page content to avoid massive token usage for huge files
         content_snippet = page_content[:15000] if page_content else "No content available."
         diff_text = "\n".join(diff_lines)
+        lang_instruction = _summary_language_instruction(summary_language)
         
         prompt = f"""
 You are an expert Course Designer and Canvas LMS administrator. 
@@ -587,13 +601,17 @@ Context (Full Page Text Snippet):
 Diff (Changes):
 {diff_text}
 
-Provide a very short, direct, and explanatory 1-2 sentence human-readable summary of what changed from the perspective of a teacher or student. Focus only on the substantive change (e.g., "The due date was extended by two days" or "A new paragraph about grading policies was added"). Do not mention UUIDs, HTML tags, or system metadata. Be extremely direct and avoid all conversational filler.
+Provide a very short, direct, and explanatory 1-2 sentence human-readable summary of what changed from the perspective of a teacher or student. Focus only on the substantive change (e.g., "The due date was extended by two days" or "A new paragraph about grading policies was added"). Do not mention UUIDs, HTML tags, or system metadata. Be extremely direct and avoid all conversational filler.{lang_instruction}
 """
         return _generate_content(api_key, prompt)
     except Exception as e:
         return f"AI Summarization failed: {e}"
 
-def summarize_course_changes(file_summaries: list) -> dict:
+def summarize_course_changes(
+    file_summaries: list,
+    summary_language: str = "English",
+    timeframe: str = "week",
+) -> dict:
     """
     Uses Gemini API to generate a high-level course summary and impact ranking from a list of file changes.
     """
@@ -608,19 +626,32 @@ def summarize_course_changes(file_summaries: list) -> dict:
         summaries_text = "\n".join([f"- {s}" for s in file_summaries if s and not s.startswith("AI Summarization disabled") and not s.startswith("AI Summarization failed")])
         if not summaries_text.strip():
             return {"summary": "No substantive changes were able to be summarized by the AI.", "impact": "Low"}
+
+        lang_instruction = _summary_language_instruction(summary_language)
+        if lang_instruction:
+            lang_instruction += " Keep the 'Impact:' and 'Summary:' field labels and the Impact value (Low, Medium, or High) in English."
+
+        is_block = str(timeframe or "week").strip().lower() in {"term", "block"}
+        period_phrase = "this block" if is_block else "this week"
+        timeframe_rule = (
+            " Refer to the timeframe as 'this block' (or 'neste bloco' in Portuguese), never 'this week', 'this term', or 'neste termo'."
+            if is_block
+            else ""
+        )
+        new_period_word = "block" if is_block else "semester"
             
         prompt = f"""
 You are an expert Course Designer and Canvas LMS administrator. 
-Analyze the following list of individual file changes that occurred in a single Canvas course this week.
+Analyze the following list of individual file changes that occurred in a single Canvas course {period_phrase}.
 
 Individual Changes:
 {summaries_text}
 
 Provide two things:
-1. A concise, holistic 2-4 sentence summary of the overarching changes made to the course this week. Focus on the impact to the student experience and the significance of the changes to the Course Designer.
+1. A concise, holistic 2-4 sentence summary of the overarching changes made to the course {period_phrase}. Focus on the impact to the student experience and the significance of the changes.{timeframe_rule}{lang_instruction}
 2. An 'Impact Ranking' which must be EXACTLY one of the following words: Low, Medium, High. Determine this by evaluating how significant the changes are for course maintenance and the student's daily life.
 
-Special guidance: It is normal for Course Designers to update dates on every assignment when a new term starts. If most or all assignment changes are date updates (due dates, availability, unlock/lock dates, or similar calendar shifts) across the course, include a short explanation that this is probably due to the beginning of a new semester. Do not treat that pattern as unusual or alarming.
+Special guidance: It is normal for Course Designers to update dates on every assignment when a new {new_period_word} starts. If most or all assignment changes are date updates (due dates, availability, unlock/lock dates, or similar calendar shifts) across the course, include a short explanation that this is probably due to the beginning of a new {new_period_word}. Do not treat that pattern as unusual or alarming.
 
 Format your response exactly like this:
 Impact: [Low/Medium/High]
@@ -645,7 +676,11 @@ Summary: [Your 2-4 sentence summary]
         return {"summary": f"Course AI Summarization failed: {e}", "impact": "N/A"}
 
 
-def summarize_category_changes(category_title: str, file_summaries: list) -> str:
+def summarize_category_changes(
+    category_title: str,
+    file_summaries: list,
+    summary_language: str = "English",
+) -> str:
     """
     Uses Gemini API to generate a short category-level summary from file change summaries.
     """
@@ -668,6 +703,7 @@ def summarize_category_changes(category_title: str, file_summaries: list) -> str
 
     try:
         summaries_text = "\n".join([f"- {s}" for s in usable])
+        lang_instruction = _summary_language_instruction(summary_language)
 
         prompt = f"""
 You are an expert Course Designer and Canvas LMS administrator.
@@ -679,7 +715,7 @@ Individual Changes:
 Provide a very short, direct 1-3 sentence summary of what changed overall in this category.
 Focus on the pattern and student/teacher impact. Do not list every file.
 Special guidance: If most or all changes are assignment date updates (due dates, availability, unlock/lock dates), briefly note this is probably due to the beginning of a new semester.
-Be extremely direct and avoid conversational filler.
+Be extremely direct and avoid conversational filler.{lang_instruction}
 """
         return _generate_content(api_key, prompt)
     except Exception as e:

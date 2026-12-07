@@ -69,8 +69,14 @@ def safe_http_url(value):
     return html.escape(candidate, quote=True)
 
 
-def format_display_date(value):
-    """Format YYYY-MM-DD dates as 'Sep 11, 2026'."""
+PT_MONTH_ABBR = {
+    1: "jan", 2: "fev", 3: "mar", 4: "abr", 5: "mai", 6: "jun",
+    7: "jul", 8: "ago", 9: "set", 10: "out", 11: "nov", 12: "dez",
+}
+
+
+def format_display_date(value, lang="en"):
+    """Format YYYY-MM-DD dates as 'Sep 11, 2026' (or '11 set 2026' in Portuguese)."""
     if value is None:
         return None
 
@@ -79,17 +85,22 @@ def format_display_date(value):
         return None
 
     try:
-        return (
-            datetime.strptime(text[:10], "%Y-%m-%d")
-            .strftime("%b %d, %Y")
-            .replace(" 0", " ")
-        )
+        dt = datetime.strptime(text[:10], "%Y-%m-%d")
+        if str(lang or "en").lower().startswith("pt") or str(lang or "en").lower().startswith("port"):
+            return f"{dt.day} {PT_MONTH_ABBR[dt.month]} {dt.year}"
+        return dt.strftime("%b %d, %Y").replace(" 0", " ")
     except ValueError:
         return text
 
 
-def format_full_display_date(value):
-    """Format YYYY-MM-DD dates as 'September 11, 2026'."""
+PT_MONTH_FULL = {
+    1: "janeiro", 2: "fevereiro", 3: "março", 4: "abril", 5: "maio", 6: "junho",
+    7: "julho", 8: "agosto", 9: "setembro", 10: "outubro", 11: "novembro", 12: "dezembro",
+}
+
+
+def format_full_display_date(value, lang="en"):
+    """Format YYYY-MM-DD dates as 'September 11, 2026' (or '11 de setembro de 2026' in Portuguese)."""
     if value is None:
         return None
 
@@ -98,11 +109,10 @@ def format_full_display_date(value):
         return None
 
     try:
-        return (
-            datetime.strptime(text[:10], "%Y-%m-%d")
-            .strftime("%B %d, %Y")
-            .replace(" 0", " ")
-        )
+        dt = datetime.strptime(text[:10], "%Y-%m-%d")
+        if str(lang or "en").lower().startswith(("pt", "port")):
+            return f"{dt.day} de {PT_MONTH_FULL[dt.month]} de {dt.year}"
+        return dt.strftime("%B %d, %Y").replace(" 0", " ")
     except ValueError:
         return text
 
@@ -148,14 +158,20 @@ def link_issue_label(issue):
     return (issue or {}).get("relative_path") or "Unknown resource"
 
 
-def generate_impact_badge_html(impact):
+def generate_impact_badge_html(impact, lang="en"):
     if impact not in {"Low", "Medium", "High"}:
         return ""
     impact_color = {"Low": "#4caf50", "Medium": "#ffb74d", "High": "#e57373"}[impact]
+    is_pt = str(lang or "en").lower().startswith(("pt", "port"))
+    if is_pt:
+        pt_impact = {"Low": "Baixo", "Medium": "Médio", "High": "Alto"}[impact]
+        badge_text = f"Impacto: {pt_impact}"
+    else:
+        badge_text = f"Impact: {impact}"
     return (
         f"<span class='impact-badge' style='background: {impact_color}22; "
         f"color: {impact_color}; border: 1px solid {impact_color};'>"
-        f"Impact: {impact}</span>"
+        f"{badge_text}</span>"
     )
 
 
@@ -530,17 +546,51 @@ def generate_attribution_html(item):
     details.append("</div>")
     return badge_html, "".join(details)
 
-def generate_file_item_html(item):
-    labels_html = "".join([f"<span class='label label-{l.lower().replace('/', '-').replace(' ', '-')}'>{l}</span>" for l in item["labels"]])
+PT_STATUS_LABELS = {
+    "Added": "Adicionado",
+    "Deleted": "Removido",
+    "Modified": "Modificado",
+    "Modified (Binary/Metadata)": "Modificado (Binário/Metadados)",
+}
+
+PT_SEMANTIC_LABELS = {
+    "External Resource": "Recurso Externo",
+    "Content Change": "Alteração de Conteúdo",
+    "Grading Rule": "Regra de Avaliação",
+}
+
+PT_SYSTEM_FILE_TITLES = {
+    "imsmanifest.xml": "Estrutura de Módulos (imsmanifest.xml)",
+    "course_settings/module_meta.xml": "Metadados de Módulos",
+    "course_settings/course_settings.xml": "Configurações do Curso",
+    "course_settings/syllabus.html": "Programa do Curso",
+    "course_settings/rubrics.xml": "Rubricas",
+}
+
+
+def generate_file_item_html(item, lang="en"):
+    is_pt = str(lang or "en").lower().startswith(("pt", "port"))
+    labels_html = "".join([
+        f"<span class='label label-{l.lower().replace('/', '-').replace(' ', '-')}'>"
+        f"{html.escape(PT_SEMANTIC_LABELS.get(l, l) if is_pt else l)}</span>"
+        for l in item["labels"]
+    ])
     attribution_badge, attribution_details = generate_attribution_html(item)
-    display_title = html.escape(item.get('file_title', item['file_path']))
+    raw_title = item.get('file_title', item['file_path'])
+    if is_pt:
+        norm_title = str(raw_title).replace("\\", "/")
+        raw_title = PT_SYSTEM_FILE_TITLES.get(norm_title, raw_title)
+    display_title = html.escape(raw_title)
     safe_summary = html.escape(item.get('ai_summary', ''))
+    raw_status = item['status']
+    status_display = PT_STATUS_LABELS.get(raw_status, raw_status) if is_pt else raw_status
+    ai_label = "Resumo de IA:" if is_pt else "AI Summary:"
     
     out = f"""
     <div class="file-item">
         <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
             <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap;">
-                <span class="status status-{item['status'].split(' ')[0].lower()}">{item['status']}</span>
+                <span class="status status-{raw_status.split(' ')[0].lower()}">{html.escape(status_display)}</span>
                 <span class="file-path">{display_title}</span>
                 {labels_html}
                 {attribution_badge}
@@ -552,7 +602,7 @@ def generate_file_item_html(item):
     if item["diff_lines"] or attribution_details:
         ai_html = ""
         if safe_summary:
-            ai_html = f"<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> {safe_summary}</div>"
+            ai_html = f"<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>{ai_label}</strong> {safe_summary}</div>"
         
         out += f"<div class='diff-views-container' style='display: none; padding-top: 1rem;'>{attribution_details}{ai_html}"
         if item["diff_lines"]:
@@ -602,7 +652,8 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     
     total_changes_by_category = {
         "manifest": 0, "assignments": 0, "pages": 0, "quizzes_banks": 0,
-        "course_settings": 0, "rubrics": 0, "discussions": 0, "files_media": 0, "other": 0
+        "course_settings": 0, "rubrics": 0, "discussions": 0, "external_resources": 0,
+        "files_media": 0, "other": 0
     }
     
     for c in courses_data:
@@ -619,6 +670,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         "course_settings": "Course Settings",
         "rubrics": "Rubrics",
         "discussions": "Discussions",
+        "external_resources": "External Resources",
         "files_media": "Files & Media",
         "other": "Other Files"
     }
@@ -1181,15 +1233,6 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     """
     parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">Language Parity Audit</button>'
     parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
-
-    dashboard_html += """
-    <h2 style='margin-top: 3rem;'>Changes by Category</h2>
-    <div class="category-stats">
-    """
-    for k, title in category_titles.items():
-        val = total_changes_by_category.get(k, 0)
-        dashboard_html += f"<div class='cat-row'><span>{title}</span><strong id='metric-cat-{k}'>{val}</strong></div>"
-    dashboard_html += "</div>"
     
     js = js.replace('{default_designer}', default_designer)
 
@@ -1205,7 +1248,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     <header class="audit-hero">
         <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
         <div class="audit-hero-inner">
-            <time class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
+            <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
             <h1>Weekly Course Changes Report</h1>
             <p class="audit-hero-copy">
                 See what changed across your courses this week, what matters most,
@@ -1245,6 +1288,1230 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     </div>
     <script>{js}</script>
     <footer class="audit-footer">Generated from the {html.escape(report_date_display)} Canvas course comparison report.</footer>
+</body>
+</html>"""
+    return repair_report_mojibake(report_html)
+
+
+def _default_term_sidebar_entries(report_meta):
+    """Build default sidebar block entries from BLOCK_SCHEDULE when none are provided."""
+    try:
+        from term_schedule import BLOCK_SCHEDULE
+    except ImportError:
+        BLOCK_SCHEDULE = ()
+
+    current_block_id = str((report_meta or {}).get("block_id") or "")
+    current_filename = str((report_meta or {}).get("filename") or "")
+
+    entries = []
+    for block in BLOCK_SCHEDULE:
+        fname = f"term_report_{block.block_id}.html"
+        entries.append({
+            "id": block.block_id,
+            "label": f"{block.year} Block {block.term}",
+            "year": block.year,
+            "term": block.term,
+            "filename": fname,
+            "available": (block.block_id == current_block_id or fname == current_filename),
+            "is_sample": False,
+        })
+
+    return entries
+
+
+def _render_term_sidebar_markup(entries, current_block_id, current_filename):
+    """Server-render sidebar HTML so it works even with JS disabled."""
+    by_year = {}
+    for entry in entries:
+        yr = entry.get("year")
+        if yr and not entry.get("is_sample"):
+            by_year.setdefault(int(yr), []).append(entry)
+
+    if not by_year:
+        return ""
+
+    active_year = None
+    max_available_year = None
+    for entry in entries:
+        yr = entry.get("year")
+        if not yr or entry.get("is_sample"):
+            continue
+        yr_int = int(yr)
+        is_active = (
+            (current_filename and entry.get("filename") == current_filename)
+            or (current_block_id and entry.get("id") == current_block_id)
+        )
+        if is_active:
+            active_year = yr_int
+        if entry.get("available"):
+            max_available_year = yr_int if max_available_year is None else max(max_available_year, yr_int)
+
+    earliest_year = min(by_year.keys())
+    max_visible_year = max(
+        yr for yr in (earliest_year, active_year, max_available_year) if yr is not None
+    )
+    if active_year is None:
+        active_year = max_visible_year
+
+    def _render_item(entry):
+        label = html.escape(str(entry.get("label") or entry.get("id") or "Term Report"))
+        fname = str(entry.get("filename") or "")
+        available = bool(entry.get("available"))
+        is_active = (
+            (current_filename and fname == current_filename)
+            or (current_block_id and entry.get("id") == current_block_id)
+        )
+        if is_active:
+            return (
+                f"<span class='term-sidebar-item is-active' aria-current='page'>"
+                f"<span class='term-sidebar-dot'></span><span class='term-sidebar-label'>{label}</span></span>"
+            )
+        if available and fname:
+            safe_href = html.escape(fname, quote=True)
+            return (
+                f"<a class='term-sidebar-item is-available' href='{safe_href}'>"
+                f"<span class='term-sidebar-dot'></span><span class='term-sidebar-label'>{label}</span></a>"
+            )
+        return (
+            f"<span class='term-sidebar-item is-upcoming' aria-disabled='true'>"
+            f"<span class='term-sidebar-label'>{label}</span></span>"
+        )
+
+    parts = []
+    visible_years = [yr for yr in sorted(by_year.keys()) if yr <= max_visible_year]
+    for year in visible_years:
+        year_entries = sorted(by_year[year], key=lambda e: int(e.get("term") or 0))
+        open_attr = " open" if year == active_year else ""
+        items_html = "".join(_render_item(e) for e in year_entries)
+        parts.append(
+            f"<details class='term-year-group'{open_attr}>"
+            f"<summary class='term-year-summary'>{year}</summary>"
+            f"<div class='term-sidebar-list'>{items_html}</div>"
+            "</details>"
+        )
+
+    return "".join(parts)
+
+
+def generate_term_html_report(courses_data, report_meta, skipped_courses=None, available_reports=None):
+    """
+    Generate a standalone Term Master-vs-Master HTML report.
+    Omits designer filtering/metadata, broken link audits, EN/PT parity audits,
+    author attribution, and weekly maintenance streak warnings.
+    Replaces the designer dropdown with a searchable course selector and a
+    language toggle (All / English / Portuguese), and adds a left sidebar below
+    the hero banner for switching between Term reports.
+    """
+    report_meta = report_meta or {}
+    skipped_courses = list(skipped_courses or [])
+
+    report_date_iso = str(report_meta.get("report_date") or datetime.now().strftime("%Y-%m-%d"))[:10]
+    report_date_display = format_full_display_date(report_date_iso) or report_date_iso
+    report_date_display_pt = format_full_display_date(report_date_iso, lang="pt") or report_date_iso
+    block_id = str(report_meta.get("block_id") or "")
+    current_filename = str(report_meta.get("filename") or "")
+    block_label = str(report_meta.get("block_label") or block_id or "Term Report")
+    prev_block_label = str(report_meta.get("prev_block_label") or report_meta.get("prev_block_id") or "Previous Block")
+    is_sample = bool(report_meta.get("is_sample"))
+
+    sidebar_entries = (
+        list(available_reports)
+        if available_reports is not None
+        else _default_term_sidebar_entries(report_meta)
+    )
+    sidebar_initial_html = _render_term_sidebar_markup(
+        sidebar_entries, block_id, current_filename
+    )
+
+    comparison_current_date, comparison_previous_date = find_report_comparison_period(courses_data)
+    if comparison_previous_date and comparison_current_date:
+        comparison_subtitle_text = (
+            f"Comparing {prev_block_label} ({comparison_previous_date}) "
+            f"with {block_label} ({comparison_current_date}) Master snapshots"
+        )
+    else:
+        comparison_subtitle_text = (
+            f"Comparing {prev_block_label} with {block_label} Master snapshots"
+        )
+    comparison_subtitle = (
+        f'<span class="comparison-heading-subtitle">{html.escape(comparison_subtitle_text)}</span>'
+    )
+
+    visual_css = load_report_asset_text("report_visual.css")
+    viking_watermark_uri = load_report_asset_data_uri("viking-watermark.png", "image/png")
+
+    courses_with_changes = sum(1 for c in courses_data if c.get("has_changes", False))
+    total_changes_by_category = {
+        "manifest": 0, "assignments": 0, "pages": 0, "quizzes_banks": 0,
+        "course_settings": 0, "rubrics": 0, "discussions": 0, "external_resources": 0,
+        "files_media": 0, "other": 0,
+    }
+    for c in courses_data:
+        cats = c.get("categories", {})
+        for k, v in cats.items():
+            if k in total_changes_by_category:
+                total_changes_by_category[k] += len(v)
+
+    category_titles_en = {
+        "manifest": "Modules page",
+        "assignments": "Assignments",
+        "pages": "Pages",
+        "quizzes_banks": "Quizzes & Question Banks",
+        "course_settings": "Course Settings",
+        "rubrics": "Rubrics",
+        "discussions": "Discussions",
+        "external_resources": "External Resources",
+        "files_media": "Files & Media",
+        "other": "Other Files",
+    }
+    category_titles_pt = {
+        "manifest": "Página de Módulos",
+        "assignments": "Tarefas",
+        "pages": "Páginas",
+        "quizzes_banks": "Questionários e Bancos de Questões",
+        "course_settings": "Configurações do Curso",
+        "rubrics": "Rubricas",
+        "discussions": "Discussões",
+        "external_resources": "Recursos Externos",
+        "files_media": "Arquivos e Mídia",
+        "other": "Outros Arquivos",
+    }
+
+    impact_order = {"High": 0, "Medium": 1, "Low": 2}
+    courses_by_impact = sorted(
+        courses_data,
+        key=lambda c: (
+            impact_order.get(c.get("course_ai_impact"), 3),
+            0 if c.get("has_changes") else 1,
+            str(c.get("course_name", "")),
+        ),
+    )
+
+    all_course_codes = sorted({
+        str(c.get("course_name", "")).strip()
+        for c in courses_data
+        if str(c.get("course_name", "")).strip()
+    })
+    course_datalist_options = "".join(
+        f'<option value="{html.escape(code, quote=True)}"></option>'
+        for code in all_course_codes
+    )
+
+    def _course_lang(course):
+        lang = str(course.get("language") or "").strip()
+        if lang:
+            return lang
+        return "Portuguese" if str(course.get("course_name", "")).upper().endswith("-PT") else "English"
+
+    # -----------------------------------------
+    # TAB: DETAILED CHANGES BY COURSE
+    # -----------------------------------------
+    logs_course_html = ""
+    for c in courses_by_impact:
+        course_name = str(c.get("course_name", "Unknown"))
+        safe_course_attr = html.escape(course_name, quote=True)
+        lang = _course_lang(c)
+        is_pt_course = lang.lower().startswith("port")
+        ui_lang = "pt" if is_pt_course else "en"
+        safe_lang_attr = html.escape(lang, quote=True)
+        course_context_html = generate_course_context_html(c)
+
+        has_changes_str = "true" if c.get("has_changes", False) else "false"
+        impact_badge = generate_impact_badge_html(c.get("course_ai_impact", ""), lang=ui_lang)
+        change_total = sum(len(items) for items in c.get("categories", {}).values())
+        if is_pt_course:
+            change_word = "alteração" if change_total == 1 else "alterações"
+        else:
+            change_word = "change" if change_total == 1 else "changes"
+        change_count_html = (
+            f"<span class='course-change-count'>{change_total} {change_word}</span>"
+        )
+
+        comp = c.get("comparison") or {}
+        prev_d = format_display_date(comp.get("previous_date"), lang=ui_lang)
+        curr_d = format_display_date(comp.get("current_date"), lang=ui_lang)
+        period_note = ""
+        if prev_d and curr_d:
+            period_label = "Versões do curso comparadas:" if is_pt_course else "Compared Course snapshots:"
+            period_note = (
+                f"<p class='term-course-period'>{period_label} "
+                f"<strong>{html.escape(prev_d)}</strong> &rarr; <strong>{html.escape(curr_d)}</strong></p>"
+            )
+
+        logs_course_html += f"""
+        <div class='course-section accordion' data-course='{safe_course_attr}' data-language='{safe_lang_attr}' data-has-changes='{has_changes_str}'>
+            <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
+                {course_context_html}
+                <div class="course-header-meta">{change_count_html}{impact_badge}<span class="icon">&#9660;</span></div>
+            </div>
+            <div class="accordion-content">
+                {period_note}
+        """
+
+        if not c.get("has_changes"):
+            no_changes_msg = (
+                "Nenhuma alteração significativa de conteúdo detectada entre os blocos."
+                if is_pt_course
+                else "No meaningful content changes detected between blocks."
+            )
+            logs_course_html += f"<p><em>{no_changes_msg}</em></p></div></div>"
+            continue
+
+        cat_titles = category_titles_pt if is_pt_course else category_titles_en
+        ai_summary_label = "Resumo de IA:" if is_pt_course else "AI Summary:"
+
+        for cat_key, cat_title in cat_titles.items():
+            items = c.get("categories", {}).get(cat_key, [])
+            if not items:
+                continue
+
+            category_ai_summary = (c.get("category_ai_summaries") or {}).get(cat_key, "")
+            category_ai_html = ""
+            if category_ai_summary:
+                category_ai_html = (
+                    "<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); "
+                    "border-left: 3px solid var(--accent); padding: 0.8rem; margin-bottom: 1rem; "
+                    "font-size: 0.9rem; border-radius: 4px;'>"
+                    f"<strong>{ai_summary_label}</strong> {category_ai_summary}</div>"
+                )
+
+            if is_pt_course:
+                item_count_word = "alteração" if len(items) == 1 else "alterações"
+            else:
+                item_count_word = "change" if len(items) == 1 else "changes"
+
+            logs_course_html += f"""
+            <div class="accordion" data-category="{cat_key}">
+                <div class="accordion-header cat-accordion-header" onclick="toggleAccordion(this)">
+                    <span>{cat_title} ({len(items)} {item_count_word})</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+                <div class="accordion-content">
+                    {category_ai_html}
+            """
+            for item in items:
+                clean_item = {k: v for k, v in item.items() if k != "attribution"}
+                logs_course_html += generate_file_item_html(clean_item, lang=ui_lang)
+            logs_course_html += "</div></div>"
+
+        logs_course_html += "</div></div>"
+
+    logs_course_html += (
+        "<div id='term-empty-logs' class='term-empty-state' style='display: none;'>"
+        "No courses match the current course/language filter.</div>"
+    )
+
+    # -----------------------------------------
+    # TAB: SUMMARY
+    # -----------------------------------------
+    dashboard_html = '<h2 id="ui-changes-heading" class="course-changes-heading">Course Changes</h2>'
+
+    insights_courses = [c for c in courses_data if c.get("has_changes")]
+    insights_courses.sort(
+        key=lambda c: (
+            impact_order.get(c.get("course_ai_impact", "Medium"), 1),
+            str(c.get("course_name", "")),
+        )
+    )
+
+    insights_html = ""
+    for c in insights_courses:
+        course_name = str(c.get("course_name", "Unknown"))
+        safe_course_attr = html.escape(course_name, quote=True)
+        safe_course_js = json.dumps(course_name)
+        lang = _course_lang(c)
+        is_pt_course = lang.lower().startswith("port")
+        ui_lang = "pt" if is_pt_course else "en"
+        safe_lang_attr = html.escape(lang, quote=True)
+        impact = c.get("course_ai_impact", "Medium")
+        impact_badge = generate_impact_badge_html(impact, lang=ui_lang)
+        course_context_html = generate_course_context_html(c)
+        fallback_summary = (
+            "Alterações detectadas entre os blocos. Clique para ver os detalhes."
+            if is_pt_course
+            else "Changes detected between block snapshots. Click to inspect details."
+        )
+        summary_text = c.get("course_ai_summary") or fallback_summary
+
+        insights_html += f"""
+        <div class="course-insight" data-course="{safe_course_attr}" data-language="{safe_lang_attr}" onclick='openCourse({safe_course_js})'>
+            <div style="margin-top: 0; color: var(--accent); width: 80%; font-size: 1.17rem; font-weight: 600;">{course_context_html}</div>
+            <span class="term-insight-badges">{impact_badge}</span>
+            <p style="margin-bottom: 0; line-height: 1.6;">{summary_text}</p>
+        </div>
+        """
+
+    if insights_html:
+        dashboard_html += insights_html
+
+    empty_insights_display = "none" if insights_html else "block"
+    dashboard_html += (
+        f"<div id='term-empty-insights' class='term-empty-state' style='display: {empty_insights_display};'>"
+        "No courses with content changes match the current filter.</div>"
+    )
+
+    if skipped_courses:
+        skipped_rows_html = ""
+        for entry in sorted(skipped_courses, key=lambda item: str(item.get("course_code", ""))):
+            code = str(entry.get("course_code", "Unknown"))
+            lang = str(entry.get("language") or ("Portuguese" if code.upper().endswith("-PT") else "English"))
+            reason = str(entry.get("reason") or "Baseline recorded for next block")
+            skipped_rows_html += (
+                f"<li class='skipped-course-row' data-course='{html.escape(code, quote=True)}' "
+                f"data-language='{html.escape(lang, quote=True)}'>"
+                f"<strong>{html.escape(code)}</strong> &mdash; "
+                f"<span style='color: var(--text-muted);'>{html.escape(reason)}</span></li>"
+            )
+        dashboard_html += f"""
+        <details id="term-skipped-section" class="accordion" style="margin-top: 2.5rem;">
+            <summary class="accordion-header cat-accordion-header" style="list-style: none;">
+                <span>New Baselines &amp; Skipped Courses (<span id="metric-skipped-count">{len(skipped_courses)}</span>)</span>
+                <span class="icon">&#9660;</span>
+            </summary>
+            <div class="accordion-content" style="display: block;">
+                <ul class="term-skipped-list">{skipped_rows_html}</ul>
+            </div>
+        </details>
+        """
+
+    # -----------------------------------------
+    # CSS & JS
+    # -----------------------------------------
+    css = """
+    :root {
+        --bg: #121212; --surface: #1e1e1e; --surface-hover: #2a2a2a;
+        --text: #e0e0e0; --text-muted: #9e9e9e; --accent: #bb86fc;
+        --add-bg: rgba(76, 175, 80, 0.15); --add-text: #81c784;
+        --rem-bg: rgba(244, 67, 54, 0.15); --rem-text: #e57373;
+        --border: #333;
+    }
+    body {
+        font-family: 'Inter', -apple-system, sans-serif;
+        background-color: var(--bg); color: var(--text);
+        margin: 0; padding: 0;
+    }
+    .nav {
+        background: rgba(30, 30, 30, 0.8); backdrop-filter: blur(10px);
+        position: sticky; top: 0; z-index: 100; padding: 1rem 2rem;
+        border-bottom: 1px solid var(--border);
+        display: flex; gap: 2rem; align-items: center; justify-content: space-between;
+    }
+    .nav-left { display: flex; gap: 2rem; align-items: center; }
+    .nav h1 { margin: 0; font-size: 1.2rem; color: var(--accent); }
+    .nav-links button, .nav-actions button {
+        background: none; border: none; color: var(--text-muted);
+        font-size: 1rem; cursor: pointer; padding: 0.5rem 1rem;
+        border-radius: 4px; transition: 0.2s;
+    }
+    .nav-links button:hover, .nav-actions button:hover { background: var(--surface-hover); color: var(--text); }
+    .nav-links button.active { color: var(--accent); background: rgba(187, 134, 252, 0.1); }
+    .container { padding: 2rem; max-width: 1200px; margin: 0 auto; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; animation: fadeIn 0.3s; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .category-stats { background: var(--surface); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--border); }
+    .cat-row { display: flex; justify-content: space-between; padding: 0.8rem 0.5rem; border-bottom: 1px solid var(--border); border-radius: 4px; }
+    .cat-row:last-child { border-bottom: none; }
+    .accordion { margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+    .accordion-header {
+        padding: 1rem; cursor: pointer; display: flex; justify-content: space-between;
+        align-items: center; gap: 1rem;
+        background: rgba(255,255,255,0.02); transition: 0.2s; font-weight: 600;
+    }
+    .course-accordion-header { background: rgba(187, 134, 252, 0.05); font-size: 1.1rem; }
+    .course-header-meta { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
+    .course-change-count { color: var(--text-muted); font-size: 0.9rem; font-weight: 600; white-space: nowrap; }
+    .impact-badge { padding: 0.3rem 0.8rem; border-radius: 20px; font-weight: bold; font-size: 0.85rem; white-space: nowrap; }
+    .course-context { min-width: 0; }
+    .course-title-row { line-height: 1.3; }
+    .course-live-link { color: var(--accent); text-decoration: none; }
+    .course-live-link:hover { text-decoration: underline; }
+    .cat-accordion-header { background: rgba(255, 255, 255, 0.02); }
+    .accordion-header:hover { background: var(--surface-hover); }
+    .accordion-content { display: none; padding: 1rem; border-top: 1px solid var(--border); }
+    .course-insight { background: var(--surface); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 1rem; position: relative; cursor: pointer; transition: 0.2s; }
+    .course-insight:hover { border-color: var(--accent); background: var(--surface-hover); }
+    .file-item { margin-bottom: 1.5rem; }
+    .status { padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.8rem; font-weight: bold; }
+    .status-modified { background: #ffb74d; color: #000; }
+    .status-added { background: #81c784; color: #000; }
+    .status-deleted { background: #e57373; color: #000; }
+    .label { font-size: 0.75rem; padding: 0.2rem 0.5rem; border-radius: 12px; border: 1px solid var(--text-muted); color: var(--text-muted); background: rgba(255,255,255,0.05); }
+    .diff-block {
+        background: #000; padding: 1rem; border-radius: 6px; overflow-x: auto;
+        font-family: monospace; font-size: 0.85rem; line-height: 1.4; margin: 0;
+    }
+    .diff-add { background: var(--add-bg); color: var(--add-text); display: block; }
+    .diff-remove { background: var(--rem-bg); color: var(--rem-text); display: block; }
+    .diff-meta { color: #569cd6; font-weight: bold; }
+    .diff-chunk { color: #4ec9b0; }
+    .diff-context { color: #cccccc; }
+    """
+    css += "\n" + visual_css + """
+    .term-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+    .term-lang-toggle {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid var(--audit-border);
+        border-radius: 10px;
+        background: var(--audit-paper);
+        overflow: hidden;
+    }
+    .term-lang-toggle button {
+        min-height: 36px;
+        padding: 0 11px;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        color: var(--audit-muted);
+        font-size: 0.84rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .term-lang-toggle button + button {
+        border-left: 1px solid var(--audit-border);
+    }
+    .term-lang-toggle button:hover {
+        background: var(--audit-teal-soft);
+        color: var(--audit-teal-deep);
+    }
+    .term-lang-toggle button.active {
+        background: var(--audit-teal);
+        color: #ffffff;
+    }
+    .term-course-search-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+    }
+    #courseFilterInput {
+        min-height: 38px;
+        width: 220px;
+        padding: 0 32px 0 12px;
+        border: 1px solid var(--audit-border);
+        border-radius: 10px;
+        background: var(--audit-paper);
+        color: var(--audit-ink);
+        font-size: 0.9rem;
+        font-weight: 600;
+        outline: none;
+    }
+    #courseFilterInput:focus, #courseFilterInput:hover {
+        border-color: var(--audit-teal);
+    }
+    #courseFilterClear {
+        position: absolute;
+        right: 6px;
+        min-height: 24px;
+        width: 24px;
+        padding: 0;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--audit-muted);
+        font-size: 1rem;
+        line-height: 1;
+        cursor: pointer;
+        display: none;
+    }
+    #courseFilterClear:hover {
+        background: var(--audit-teal-soft);
+        color: var(--audit-teal-deep);
+    }
+    .term-lang-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.22rem 0.6rem;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 700;
+        border: 1px solid var(--audit-border);
+        background: #f0f4f8;
+        color: var(--audit-navy-2);
+        white-space: nowrap;
+    }
+    .term-lang-badge.term-lang-pt {
+        border-color: rgba(15, 118, 110, 0.35);
+        background: var(--audit-teal-soft);
+        color: var(--audit-teal-deep);
+    }
+    .term-insight-badges {
+        position: absolute;
+        top: 1.4rem;
+        right: 1.5rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .term-sample-pill {
+        display: inline-block;
+        margin-left: 0.65rem;
+        padding: 0.2rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        background: rgba(255, 255, 255, 0.16);
+        color: #ffffff;
+        vertical-align: middle;
+    }
+    .term-course-period {
+        margin: 0 0 1rem;
+        font-size: 0.86rem;
+        color: var(--text-muted);
+    }
+    .term-empty-state {
+        background: var(--surface);
+        border: 1px dashed var(--border);
+        border-radius: 12px;
+        padding: 1.5rem;
+        color: var(--text-muted);
+        text-align: center;
+        margin-bottom: 1.5rem;
+    }
+    .term-skipped-list {
+        margin: 0;
+        padding-left: 1.25rem;
+        display: grid;
+        gap: 0.45rem;
+    }
+    .term-shell {
+        position: relative;
+        z-index: 2;
+        display: grid;
+        grid-template-columns: 244px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+        width: 100%;
+        max-width: 1540px;
+        margin: 0 auto;
+        padding: 30px clamp(18px, 4vw, 56px) 72px;
+    }
+    .term-main {
+        min-width: 0;
+    }
+    .term-sidebar {
+        position: sticky;
+        top: 78px;
+        max-height: calc(100vh - 96px);
+        overflow-y: auto;
+        background: var(--audit-paper);
+        border: 1px solid var(--audit-border);
+        border-radius: 14px;
+        padding: 16px 14px;
+        box-shadow: 0 10px 28px rgba(16, 42, 67, 0.06);
+    }
+    .term-sidebar-header {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px 8px;
+        margin-bottom: 4px;
+        cursor: default;
+        user-select: none;
+    }
+    .term-sidebar-header::-webkit-details-marker {
+        display: none;
+    }
+    .term-sidebar-caret {
+        display: none;
+        font-size: 0.72rem;
+        color: var(--audit-muted);
+        transition: transform 0.15s ease;
+    }
+    .term-sidebar-panel[open] > .term-sidebar-header .term-sidebar-caret {
+        transform: rotate(180deg);
+    }
+    .term-sidebar-title {
+        margin: 0;
+        padding: 0;
+        border: none;
+        font-size: 0.84rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--audit-navy);
+    }
+    .term-year-group {
+        margin-bottom: 8px;
+    }
+    .term-year-summary {
+        cursor: pointer;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        border-radius: 8px;
+        font-size: 0.84rem;
+        font-weight: 800;
+        color: var(--audit-navy-2);
+        user-select: none;
+    }
+    .term-year-summary::-webkit-details-marker {
+        display: none;
+    }
+    .term-year-summary::after {
+        content: "\\25BC";
+        font-size: 0.65rem;
+        color: var(--audit-muted);
+        transition: transform 0.15s ease;
+    }
+    .term-year-group[open] > .term-year-summary::after {
+        transform: rotate(180deg);
+    }
+    .term-year-summary:hover {
+        background: #f0f4f8;
+    }
+    .term-sidebar-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 4px 0 6px;
+    }
+    .term-sidebar-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        font-size: 0.88rem;
+        font-weight: 600;
+        text-decoration: none;
+        color: var(--audit-ink);
+        border: 1px solid transparent;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .term-sidebar-item .term-sidebar-label {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .term-sidebar-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--audit-teal);
+        flex-shrink: 0;
+    }
+    .term-sidebar-item.is-available:hover {
+        background: var(--audit-teal-soft);
+        border-color: rgba(15, 118, 110, 0.25);
+        color: var(--audit-teal-deep);
+    }
+    .term-sidebar-item.is-active {
+        background: var(--audit-teal);
+        color: #ffffff;
+        font-weight: 700;
+        box-shadow: 0 3px 10px rgba(15, 118, 110, 0.22);
+    }
+    .term-sidebar-item.is-active .term-sidebar-dot {
+        background: #ffffff;
+    }
+    .term-sidebar-item.is-upcoming {
+        color: var(--audit-muted);
+        font-weight: 500;
+        cursor: default;
+        opacity: 0.78;
+    }
+    .nav-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: nowrap;
+        width: 100%;
+        max-width: 1540px;
+        margin: 0 auto;
+        padding: 12px 0;
+    }
+    .nav-left {
+        flex-shrink: 0;
+    }
+    .nav-stats {
+        flex-shrink: 0;
+        margin: 0 auto;
+    }
+    .nav-actions {
+        flex-shrink: 0;
+    }
+    .term-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: nowrap;
+    }
+    #courseFilterInput {
+        min-height: 38px;
+        width: 210px;
+        padding: 0 30px 0 12px;
+        border: 1px solid var(--audit-border);
+        border-radius: 10px;
+        background: var(--audit-paper);
+        color: var(--audit-ink);
+        font-size: 0.88rem;
+        font-weight: 600;
+        outline: none;
+    }
+    @media (max-width: 1180px) {
+        .nav-inner {
+            flex-wrap: wrap;
+            row-gap: 10px;
+        }
+        .nav-stats {
+            margin: 0 0 0 auto;
+        }
+        .nav-actions {
+            flex: 1 0 100%;
+            width: 100%;
+            padding-top: 10px;
+            border-top: 1px solid var(--audit-border);
+        }
+        .term-filter-bar {
+            width: 100%;
+            justify-content: space-between;
+            flex-wrap: wrap;
+        }
+        .term-course-search-wrap {
+            flex: 1 1 200px;
+            max-width: 280px;
+        }
+        #courseFilterInput {
+            width: 100%;
+        }
+    }
+    @media (max-width: 960px) {
+        .nav-left {
+            width: 100%;
+            display: flex;
+            justify-content: center;
+        }
+        .nav-links {
+            justify-content: center;
+        }
+        .nav-stats {
+            width: 100%;
+            margin: 0;
+            justify-content: center;
+        }
+        .term-shell {
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+        .term-sidebar {
+            position: static;
+            max-height: none;
+            padding: 12px 14px;
+        }
+        .term-sidebar-header {
+            cursor: pointer;
+            padding: 2px 4px;
+            margin-bottom: 0;
+        }
+        .term-sidebar-panel[open] > .term-sidebar-header {
+            margin-bottom: 8px;
+        }
+        .term-sidebar-caret {
+            display: inline-block;
+        }
+    }
+    @media (max-width: 640px) {
+        .term-course-search-wrap {
+            max-width: none;
+        }
+    }
+    """
+
+    js = """
+    let activeLanguage = 'all';
+
+    function switchTab(tabId, el) {
+        document.querySelectorAll('.tab-content').forEach(e => e.classList.remove('active'));
+        document.querySelectorAll('.nav-links button').forEach(e => e.classList.remove('active'));
+        document.getElementById(tabId).classList.add('active');
+        if (el) {
+            el.classList.add('active');
+        } else {
+            const btn = document.querySelector(`button[onclick*="${tabId}"]`);
+            if (btn) btn.classList.add('active');
+        }
+    }
+
+    function toggleAccordion(header) {
+        const content = header.nextElementSibling;
+        const icon = header.querySelector('.icon');
+        if (content.style.display === 'block') {
+            content.style.display = 'none';
+            if (icon) icon.textContent = '\\u25BC';
+        } else {
+            content.style.display = 'block';
+            if (icon) icon.textContent = '\\u25B2';
+        }
+    }
+
+    function toggleFile(header) {
+        const content = header.nextElementSibling;
+        if (!content || !content.classList.contains('diff-views-container')) return;
+        const icon = header.querySelector('.file-icon');
+        if (content.style.display === 'block') {
+            content.style.display = 'none';
+            if (icon) icon.textContent = '\\u25BC';
+        } else {
+            content.style.display = 'block';
+            if (icon) icon.textContent = '\\u25B2';
+        }
+    }
+
+    function openCourse(courseName) {
+        switchTab('logs-course', null);
+        document.querySelectorAll('#logs-course .course-section').forEach(acc => {
+            const content = acc.querySelector('.accordion-content');
+            const icon = acc.querySelector('.icon');
+            if (acc.getAttribute('data-course') === courseName && acc.style.display !== 'none') {
+                content.style.display = 'block';
+                if (icon) icon.textContent = '\\u25B2';
+                setTimeout(() => acc.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+            } else {
+                content.style.display = 'none';
+                if (icon) icon.textContent = '\\u25BC';
+            }
+        });
+    }
+
+    const UI_STRINGS = {
+        en: {
+            heroTitle: 'Course Update Report',
+            heroCopy: 'See the newest updates in your courses.',
+            reportDate: __REPORT_DATE_EN__,
+            footerText: __FOOTER_TEXT_EN__,
+            tabSummary: 'Summary',
+            tabDetails: 'Detailed Changes',
+            statChanged: 'Courses w/ Changes',
+            statModified: 'Total Items Modified',
+            coursePlaceholder: 'Select Courses',
+            sidebarTitle: 'Reports by Block',
+            changesHeading: 'Course Changes',
+            emptyInsights: 'No courses with content changes match the current filter.',
+            emptyLogs: 'No courses match the current course/language filter.',
+            blockWord: 'Block',
+        },
+        pt: {
+            heroTitle: 'Relatório de Atualizações de Cursos',
+            heroCopy: 'Veja as atualizações mais recentes dos seus cursos.',
+            reportDate: __REPORT_DATE_PT__,
+            footerText: __FOOTER_TEXT_PT__,
+            tabSummary: 'Resumo',
+            tabDetails: 'Alterações Detalhadas',
+            statChanged: 'Cursos com Alterações',
+            statModified: 'Itens Modificados',
+            coursePlaceholder: 'Selecionar Cursos',
+            sidebarTitle: 'Relatórios por Bloco',
+            changesHeading: 'Alterações nos Cursos',
+            emptyInsights: 'Nenhum curso com alterações corresponde ao filtro atual.',
+            emptyLogs: 'Nenhum curso corresponde ao filtro de curso/idioma atual.',
+            blockWord: 'Bloco',
+        }
+    };
+
+    function applyUiLanguage(lang) {
+        const isPt = (lang || '').toLowerCase().startsWith('port');
+        const t = isPt ? UI_STRINGS.pt : UI_STRINGS.en;
+        const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setText('ui-hero-title', t.heroTitle);
+        setText('ui-hero-copy', t.heroCopy);
+        setText('ui-report-date', t.reportDate);
+        setText('ui-report-footer', t.footerText);
+        setText('ui-tab-summary', t.tabSummary);
+        setText('ui-tab-details', t.tabDetails);
+        setText('ui-stat-changed-label', t.statChanged);
+        setText('ui-stat-modified-label', t.statModified);
+        setText('ui-sidebar-title', t.sidebarTitle);
+        setText('ui-changes-heading', t.changesHeading);
+        setText('term-empty-insights', t.emptyInsights);
+        setText('term-empty-logs', t.emptyLogs);
+        const searchInput = document.getElementById('courseFilterInput');
+        if (searchInput) {
+            searchInput.placeholder = t.coursePlaceholder;
+            searchInput.setAttribute('aria-label', t.coursePlaceholder);
+        }
+        document.title = t.heroTitle;
+        renderTermSidebar();
+    }
+
+    function setLanguageFilter(lang, btn) {
+        activeLanguage = lang;
+        document.querySelectorAll('.term-lang-toggle button').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        applyUiLanguage(lang);
+        applyTermFilters();
+    }
+
+    function clearCourseFilter() {
+        const input = document.getElementById('courseFilterInput');
+        if (input) {
+            input.value = '';
+            input.focus();
+        }
+        applyTermFilters();
+    }
+
+    function matchesTermFilter(courseCode, language, query) {
+        const langOk = (activeLanguage === 'all' || (language || '').toLowerCase() === activeLanguage.toLowerCase());
+        const courseOk = (!query || (courseCode || '').toLowerCase().includes(query));
+        return langOk && courseOk;
+    }
+
+    function applyTermFilters() {
+        const input = document.getElementById('courseFilterInput');
+        const clearBtn = document.getElementById('courseFilterClear');
+        const query = input ? input.value.trim().toLowerCase() : '';
+        if (clearBtn) clearBtn.style.display = query ? 'inline-block' : 'none';
+
+        let visibleInsights = 0;
+        document.querySelectorAll('.course-insight').forEach(el => {
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            el.style.display = ok ? 'block' : 'none';
+            if (ok) visibleInsights++;
+        });
+        const emptyInsights = document.getElementById('term-empty-insights');
+        if (emptyInsights) emptyInsights.style.display = visibleInsights ? 'none' : 'block';
+
+        let visibleCourses = 0;
+        let changed = 0;
+        let totalFiles = 0;
+        const catTotals = {};
+
+        document.querySelectorAll('#logs-course .course-section').forEach(el => {
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            if (ok) {
+                el.style.display = 'block';
+                visibleCourses++;
+                if (el.getAttribute('data-has-changes') === 'true') {
+                    changed++;
+                }
+                el.querySelectorAll('[data-category]').forEach(cat => {
+                    const catKey = cat.getAttribute('data-category');
+                    const count = cat.querySelectorAll('.file-item').length;
+                    catTotals[catKey] = (catTotals[catKey] || 0) + count;
+                    totalFiles += count;
+                });
+            } else {
+                el.style.display = 'none';
+            }
+        });
+
+        const emptyLogs = document.getElementById('term-empty-logs');
+        if (emptyLogs) emptyLogs.style.display = visibleCourses ? 'none' : 'block';
+
+        const elChanged = document.getElementById('metric-changed');
+        if (elChanged) elChanged.textContent = changed;
+        const elModified = document.getElementById('metric-modified');
+        if (elModified) elModified.textContent = totalFiles;
+
+        document.querySelectorAll('.cat-row strong').forEach(el => {
+            const catKey = el.id.replace('metric-cat-', '');
+            el.textContent = catTotals[catKey] || 0;
+        });
+
+        let visibleSkipped = 0;
+        document.querySelectorAll('.skipped-course-row').forEach(el => {
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            el.style.display = ok ? 'list-item' : 'none';
+            if (ok) visibleSkipped++;
+        });
+        const skippedSection = document.getElementById('term-skipped-section');
+        const skippedCount = document.getElementById('metric-skipped-count');
+        if (skippedCount) skippedCount.textContent = visibleSkipped;
+        if (skippedSection) skippedSection.style.display = visibleSkipped ? 'block' : 'none';
+    }
+
+    const EMBEDDED_TERM_REPORTS = __EMBEDDED_TERM_REPORTS__;
+    const CURRENT_BLOCK_ID = __CURRENT_BLOCK_ID__;
+    const CURRENT_REPORT_FILENAME = __CURRENT_REPORT_FILENAME__;
+
+    function escapeHtmlText(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderTermSidebar() {
+        const container = document.getElementById('term-sidebar-nav');
+        if (!container) return;
+        const externalList = Array.isArray(window.TERM_REPORTS_INDEX) ? window.TERM_REPORTS_INDEX : null;
+        const entries = (externalList && externalList.length) ? externalList : EMBEDDED_TERM_REPORTS;
+        if (!Array.isArray(entries) || !entries.length) return;
+
+        const currentPageFile = decodeURIComponent((window.location.pathname || '').split('/').pop() || '') || CURRENT_REPORT_FILENAME;
+        const byYear = {};
+        let activeYear = null;
+        let maxAvailableYear = null;
+
+        entries.forEach(e => {
+            if (!e.year || e.is_sample) return;
+            const yrNum = parseInt(e.year, 10);
+            if (!byYear[yrNum]) byYear[yrNum] = [];
+            byYear[yrNum].push(e);
+            const isAct = (currentPageFile && e.filename === currentPageFile) || (CURRENT_BLOCK_ID && e.id === CURRENT_BLOCK_ID);
+            if (isAct) activeYear = yrNum;
+            if (e.available) {
+                maxAvailableYear = (maxAvailableYear === null) ? yrNum : Math.max(maxAvailableYear, yrNum);
+            }
+        });
+
+        const allYears = Object.keys(byYear).map(Number).sort((a, b) => a - b);
+        if (!allYears.length) return;
+        const earliestYear = allYears[0];
+        const maxVisibleYear = Math.max(
+            earliestYear,
+            activeYear !== null ? activeYear : earliestYear,
+            maxAvailableYear !== null ? maxAvailableYear : earliestYear
+        );
+        if (activeYear === null) activeYear = maxVisibleYear;
+
+        function itemHtml(e) {
+            const isPtUi = (activeLanguage || '').toLowerCase().startsWith('port');
+            const rawLabel = (e.label || e.id || 'Block Report');
+            const localizedLabel = isPtUi ? rawLabel.replace(/\\bBlock\\b/g, 'Bloco') : rawLabel;
+            const label = escapeHtmlText(localizedLabel);
+            const fname = e.filename || '';
+            const isAct = (currentPageFile && fname === currentPageFile) || (CURRENT_BLOCK_ID && e.id === CURRENT_BLOCK_ID);
+            if (isAct) {
+                return `<span class="term-sidebar-item is-active" aria-current="page"><span class="term-sidebar-dot"></span><span class="term-sidebar-label">${label}</span></span>`;
+            }
+            if (e.available && fname) {
+                return `<a class="term-sidebar-item is-available" href="${escapeHtmlText(fname)}"><span class="term-sidebar-dot"></span><span class="term-sidebar-label">${label}</span></a>`;
+            }
+            return `<span class="term-sidebar-item is-upcoming" aria-disabled="true"><span class="term-sidebar-label">${label}</span></span>`;
+        }
+
+        let htmlOut = '';
+        allYears.filter(yr => yr <= maxVisibleYear).forEach(yr => {
+            const items = byYear[yr].slice().sort((a, b) => (a.term || 0) - (b.term || 0));
+            const openAttr = yr === activeYear ? ' open' : '';
+            htmlOut += `<details class="term-year-group"${openAttr}><summary class="term-year-summary">${escapeHtmlText(yr)}</summary><div class="term-sidebar-list">${items.map(itemHtml).join('')}</div></details>`;
+        });
+        container.innerHTML = htmlOut;
+    }
+
+    function syncSidebarResponsiveState() {
+        const panel = document.getElementById('term-sidebar-panel');
+        if (!panel || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 960px)');
+        panel.open = !mq.matches;
+        const onChange = (e) => { panel.open = !e.matches; };
+        if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', onChange);
+        } else if (typeof mq.addListener === 'function') {
+            mq.addListener(onChange);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        syncSidebarResponsiveState();
+        renderTermSidebar();
+        applyTermFilters();
+    });
+    """
+    footer_text_en = f"Generated from the {report_date_display} Course Update Report."
+    footer_text_pt = f"Gerado a partir do Relatório de Atualizações de Cursos de {report_date_display_pt}."
+    js = (
+        js.replace("__EMBEDDED_TERM_REPORTS__", json.dumps(sidebar_entries))
+          .replace("__CURRENT_BLOCK_ID__", json.dumps(block_id))
+          .replace("__CURRENT_REPORT_FILENAME__", json.dumps(current_filename))
+          .replace("__REPORT_DATE_EN__", json.dumps(report_date_display))
+          .replace("__REPORT_DATE_PT__", json.dumps(report_date_display_pt))
+          .replace("__FOOTER_TEXT_EN__", json.dumps(footer_text_en))
+          .replace("__FOOTER_TEXT_PT__", json.dumps(footer_text_pt))
+    )
+
+    hero_title = "Course Update Report"
+    page_title = "Course Update Report"
+
+    report_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{html.escape(page_title)}</title>
+    <style>{css}</style>
+</head>
+<body>
+    <header class="audit-hero">
+        <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
+        <div class="audit-hero-inner">
+            <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
+            <h1 id="ui-hero-title">{hero_title}</h1>
+            <p id="ui-hero-copy" class="audit-hero-copy">
+                See the newest updates in your courses.
+            </p>
+        </div>
+    </header>
+    <nav class="nav">
+        <div class="nav-inner">
+            <div class="nav-left">
+                <div class="nav-links">
+                    <button id="ui-tab-summary" class="active" onclick="switchTab('dashboard', this)">Summary</button>
+                    <button id="ui-tab-details" onclick="switchTab('logs-course', this)">Detailed Changes</button>
+                </div>
+            </div>
+            <div class="nav-stats" aria-label="Term report summary metrics">
+                <div class="nav-stat"><strong id="metric-changed">{courses_with_changes}</strong><span id="ui-stat-changed-label">Courses w/ Changes</span></div>
+                <div class="nav-stat"><strong id="metric-modified">{sum(total_changes_by_category.values())}</strong><span id="ui-stat-modified-label">Total Items Modified</span></div>
+            </div>
+            <div class="nav-actions">
+                <div class="term-filter-bar">
+                    <div class="term-lang-toggle" role="group" aria-label="Filter by language">
+                        <button type="button" class="active" data-lang="all" onclick="setLanguageFilter('all', this)">All</button>
+                        <button type="button" data-lang="English" onclick="setLanguageFilter('English', this)">English</button>
+                        <button type="button" data-lang="Portuguese" onclick="setLanguageFilter('Portuguese', this)">Portuguese</button>
+                    </div>
+                    <div class="term-course-search-wrap">
+                        <input id="courseFilterInput" type="search" list="courseFilterList" placeholder="Select Courses" aria-label="Select Courses" oninput="applyTermFilters()" onchange="applyTermFilters()">
+                        <button id="courseFilterClear" type="button" aria-label="Clear course filter" title="Clear course filter" onclick="clearCourseFilter()">&times;</button>
+                        <datalist id="courseFilterList">{course_datalist_options}</datalist>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+    <div class="term-shell">
+        <aside class="term-sidebar" aria-label="Select Block Report">
+            <details id="term-sidebar-panel" class="term-sidebar-panel" open>
+                <summary class="term-sidebar-header">
+                    <span id="ui-sidebar-title" class="term-sidebar-title">Reports by Block</span>
+                    <span class="term-sidebar-caret" aria-hidden="true">&#9660;</span>
+                </summary>
+                <nav id="term-sidebar-nav" aria-label="Course blocks">
+                    {sidebar_initial_html}
+                </nav>
+            </details>
+        </aside>
+        <main class="term-main">
+            <div id="dashboard" class="tab-content active">
+                {dashboard_html}
+            </div>
+            <div id="logs-course" class="tab-content">
+                {logs_course_html}
+            </div>
+        </main>
+    </div>
+    <script src="term_reports_index.js"></script>
+    <script>{js}</script>
+    <footer id="ui-report-footer" class="audit-footer">{html.escape(footer_text_en)}</footer>
 </body>
 </html>"""
     return repair_report_mojibake(report_html)

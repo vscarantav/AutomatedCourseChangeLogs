@@ -65,7 +65,91 @@ if __name__ == '__main__':
                        help="Reopen pending reviews, or check and review selected courses without starting exports.")
     modes.add_argument("--preview-links", nargs="*", metavar="CODE",
                        help="Preview Canvas link checks for the roster or selected course codes.")
+    modes.add_argument("--term-report", action="store_true",
+                       help="Generate a standalone Term Master-vs-Master comparison report.")
+    modes.add_argument("--term-report-if-due", action="store_true",
+                       help="Run the Term report only if today is in Week 1 of a scheduled block and not yet generated.")
+    modes.add_argument("--seed-block", metavar="BLOCK",
+                       help="Seed block_history/<BLOCK>/ (e.g. 2026_Term6) from existing weekly snapshots.")
+    parser.add_argument("--prev-block", metavar="BLOCK",
+                        help="Previous block ID in block_history/ to compare against (e.g. 2026_Term6).")
+    parser.add_argument("--sample", type=int, metavar="N",
+                        help="Randomly sample N eligible courses for --term-report testing.")
+    parser.add_argument("--courses", nargs="+", metavar="CODE",
+                        help="Restrict --term-report to specific course codes.")
+    parser.add_argument("--from-date", metavar="YYYY-MM-DD",
+                        help="Weekly snapshot date in all_course_history/ to copy when using --seed-block.")
     args = parser.parse_args()
+
+    if args.term_report_if_due:
+        from term_schedule import active_block_for_week1
+        due_block = active_block_for_week1()
+        if due_block is None:
+            sys.exit(0)
+        due_report = os.path.join(root_dir, "reports", f"term_report_{due_block.block_id}.html")
+        if os.path.exists(due_report) and not args.force:
+            sys.exit(0)
+        term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
+        if term_lock is None:
+            print("Another Term report instance is currently running.")
+            sys.exit(0)
+        try:
+            from term_report import run_term_report
+            run_term_report(root_dir, block=due_block, force=args.force)
+        finally:
+            try:
+                import msvcrt
+                term_lock.seek(0)
+                msvcrt.locking(term_lock.fileno(), msvcrt.LK_UNLCK, 1)
+                term_lock.close()
+            except Exception:
+                pass
+        sys.exit(0)
+
+    if args.seed_block:
+        if not args.from_date:
+            parser.error("--seed-block requires --from-date YYYY-MM-DD.")
+        from block_history import seed_block_from_weekly_history
+        result = seed_block_from_weekly_history(
+            root_dir, args.seed_block, args.from_date, overwrite=args.force
+        )
+        print(
+            f"Seeded {args.seed_block} from {args.from_date}: "
+            f"{len(result['seeded'])} copied, {len(result['already_present'])} already present, "
+            f"{len(result['missing'])} missing."
+        )
+        sys.exit(0)
+
+    if args.term_report:
+        selected_rows = None
+        if args.courses:
+            all_rows = read_catalog(root_dir)["courses"]
+            wanted = {c.casefold() for c in args.courses}
+            selected_rows = [r for r in all_rows if r["course_code"].casefold() in wanted]
+            if len(selected_rows) != len(wanted):
+                parser.error("One or more --courses codes were not found in the roster.")
+        term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
+        if term_lock is None:
+            print("Another Term report instance is currently running.")
+            sys.exit(0)
+        try:
+            from term_report import run_term_report
+            run_term_report(
+                root_dir,
+                prev_block=args.prev_block,
+                courses=selected_rows,
+                sample_size=args.sample,
+                force=args.force,
+            )
+        finally:
+            try:
+                import msvcrt
+                term_lock.seek(0)
+                msvcrt.locking(term_lock.fileno(), msvcrt.LK_UNLCK, 1)
+                term_lock.close()
+            except Exception:
+                pass
+        sys.exit(0)
 
     if args.preview_links is not None or args.review_links is not None:
         rows = read_catalog(root_dir)["courses"]
@@ -98,6 +182,21 @@ if __name__ == '__main__':
         print(f"Weekly report for {report_date} already exists at:\n  {report_file}")
         print("Skipping execution to avoid duplicate processing and duplicate emails.")
         print("To force a re-run, run: python run.py --force")
+        from term_report import is_term_report_due, run_term_report
+        due_block = is_term_report_due(root_dir)
+        if due_block is not None:
+            term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
+            if term_lock is not None:
+                try:
+                    run_term_report(root_dir, block=due_block)
+                finally:
+                    try:
+                        import msvcrt
+                        term_lock.seek(0)
+                        msvcrt.locking(term_lock.fileno(), msvcrt.LK_UNLCK, 1)
+                        term_lock.close()
+                    except Exception:
+                        pass
         sys.exit(0)
 
     # Guard 2: Exclusive process lock to ensure another instance is not currently executing
@@ -132,6 +231,22 @@ if __name__ == '__main__':
         print("\nGenerating course change reports...")
         current = {row["course_code"]: row["course_url"] for row in available_courses(root_dir)}
         main.main([row for row in courses if current.get(row["course_code"]) == row["course_url"]])
+        from term_report import is_term_report_due, run_term_report
+        due_block = is_term_report_due(root_dir)
+        if due_block is not None:
+            print(f"\nWeek 1 of {due_block.display_label} detected; generating Term Master-vs-Master report...")
+            term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
+            if term_lock is not None:
+                try:
+                    run_term_report(root_dir, block=due_block)
+                finally:
+                    try:
+                        import msvcrt
+                        term_lock.seek(0)
+                        msvcrt.locking(term_lock.fileno(), msvcrt.LK_UNLCK, 1)
+                        term_lock.close()
+                    except Exception:
+                        pass
     finally:
         if lock_handle:
             try:

@@ -40,6 +40,10 @@ UNAVAILABLE_REASONS = {
         "The Canvas Discussions API exposes a topic creator but not the user "
         "who last edited an existing topic."
     ),
+    "external_resources": (
+        "The Canvas Modules API and IMSCC webLink export do not expose the user "
+        "who added or edited an external URL resource."
+    ),
     "files_media": (
         "No matching Canvas file with reliable editor metadata was found."
     ),
