@@ -115,17 +115,18 @@ def _rmtree_with_retry(target: Path, attempts: int = 5) -> None:
 
 def _replace_directory_with_retry(src: Path, dst: Path, attempts: int = 8) -> None:
     """Rename a freshly copied directory with brief retries for Windows AV/indexer locks."""
-    last_exc = None
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
     src_s = _fs_path(src)
     dst_s = _fs_path(dst)
     for attempt in range(attempts):
         try:
             os.replace(src_s, dst_s)
             return
-        except PermissionError as exc:
-            last_exc = exc
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
             time.sleep(0.15 * (attempt + 1))
-    raise last_exc
 
 
 def save_course_block_snapshot(

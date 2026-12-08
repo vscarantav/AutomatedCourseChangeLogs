@@ -1518,10 +1518,6 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         for p in (c.get("programs") or []):
             if str(p).strip():
                 present_programs.add(str(p).strip())
-    for s in skipped_courses:
-        for p in (s.get("programs") or []):
-            if str(p).strip():
-                present_programs.add(str(p).strip())
 
     ordered_programs = [p for p in canonical_programs if p in present_programs] + sorted(
         p for p in present_programs if p not in canonical_programs
@@ -1697,31 +1693,6 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         f"<div id='term-empty-insights' class='term-empty-state' style='display: {empty_insights_display};'>"
         "No courses with content changes match the current filter.</div>"
     )
-
-    if skipped_courses:
-        skipped_rows_html = ""
-        for entry in sorted(skipped_courses, key=lambda item: str(item.get("course_code", ""))):
-            code = str(entry.get("course_code", "Unknown"))
-            lang = str(entry.get("language") or ("Portuguese" if code.upper().endswith("-PT") else "English"))
-            reason = str(entry.get("reason") or "Baseline recorded for next block")
-            skipped_rows_html += (
-                f"<li class='skipped-course-row' data-course='{html.escape(code, quote=True)}' "
-                f"data-language='{html.escape(lang, quote=True)}' "
-                f"data-programs='{_course_programs_attr(entry)}'>"
-                f"<strong>{html.escape(code)}</strong> &mdash; "
-                f"<span style='color: var(--text-muted);'>{html.escape(reason)}</span></li>"
-            )
-        dashboard_html += f"""
-        <details id="term-skipped-section" class="accordion" style="margin-top: 2.5rem;">
-            <summary class="accordion-header cat-accordion-header" style="list-style: none;">
-                <span>New Baselines &amp; Skipped Courses (<span id="metric-skipped-count">{len(skipped_courses)}</span>)</span>
-                <span class="icon">&#9660;</span>
-            </summary>
-            <div class="accordion-content" style="display: block;">
-                <ul class="term-skipped-list">{skipped_rows_html}</ul>
-            </div>
-        </details>
-        """
 
     # -----------------------------------------
     # CSS & JS
@@ -2434,17 +2405,6 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             const catKey = el.id.replace('metric-cat-', '');
             el.textContent = catTotals[catKey] || 0;
         });
-
-        let visibleSkipped = 0;
-        document.querySelectorAll('.skipped-course-row').forEach(el => {
-            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), el.getAttribute('data-programs'), query, activeProgram);
-            el.style.display = ok ? 'list-item' : 'none';
-            if (ok) visibleSkipped++;
-        });
-        const skippedSection = document.getElementById('term-skipped-section');
-        const skippedCount = document.getElementById('metric-skipped-count');
-        if (skippedCount) skippedCount.textContent = visibleSkipped;
-        if (skippedSection) skippedSection.style.display = visibleSkipped ? 'block' : 'none';
     }
 
     const EMBEDDED_TERM_REPORTS = __EMBEDDED_TERM_REPORTS__;

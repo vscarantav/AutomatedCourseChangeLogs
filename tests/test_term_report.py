@@ -561,8 +561,10 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
             self.assertTrue((root / "reports" / "term_reports_index.js").is_file())
             self.assertIn("BUS105", body_html)
             self.assertIn("BUS105-PT", body_html)
-            # GS170 replaced Master -> listed in skipped/new baselines, not diffed as changed
-            self.assertIn("Master course link changed since 2026 Block 6", body_html)
+            # GS170 replaced Master -> silently skipped (not shown in report, baseline still saved)
+            self.assertNotIn("GS170", body_html)
+            self.assertNotIn("term-skipped-section", body_html)
+            self.assertNotIn("Master course link changed since 2026 Block 6", body_html)
             self.assertNotIn("comparison-heading-subtitle", body_html)
             self.assertIn("Course Update Report", body_html)
             self.assertIn("Reports History", body_html)
