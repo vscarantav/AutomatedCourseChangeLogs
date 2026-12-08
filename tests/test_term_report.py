@@ -317,6 +317,10 @@ class TestBlockHistoryAndDiffer(unittest.TestCase):
             self.assertIn(">Adicionado<", pt_block_html)
             self.assertIn(">Recurso Externo<", pt_block_html)
             self.assertIn("<strong>Resumo de IA:</strong>", pt_block_html)
+            # Single-item category keeps the per-file AI summary (inside diff-views-container) and omits the top duplicate
+            pt_cat_html = pt_block_html.split('data-category="external_resources"', 1)[1].split('</div></div>', 1)[0]
+            self.assertEqual(pt_cat_html.count("class='ai-summary'"), 1)
+            self.assertLess(pt_cat_html.index("class='diff-views-container'"), pt_cat_html.index("class='ai-summary'"))
             self.assertIn("Impacto: Baixo", pt_block_html)
 
             # Unrelated edit in module_meta.xml alongside external URL is still preserved!
@@ -333,6 +337,119 @@ class TestBlockHistoryAndDiffer(unittest.TestCase):
             self.assertEqual(len(diff2["categories"]["external_resources"]), 1)
             self.assertEqual(len(diff2["categories"]["course_settings"]), 1)
             self.assertEqual(diff2["categories"]["manifest"], [])
+
+    def test_qti_titles_dedup_non_cc_quiz_and_ignore_lti_export_id_uuid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            qid = "gfc304d0d48efb532aa6b822cfe0e6930"
+            bid = "g5edd56fae45eefefb2e85edc3687206b"
+            unfiled_en_id = "gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            unfiled_pt_id = "gbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            for snap, q_text, b_text, export_uuid in (
+                (old_snap, "Old question", "Old bank prompt", "11111111-1111-1111-1111-111111111111"),
+                (new_snap, "Updated longer question text", "Updated longer bank prompt text", "22222222-2222-2222-2222-222222222222"),
+            ):
+                (snap / qid).mkdir(parents=True)
+                (snap / "non_cc_assessments").mkdir(parents=True)
+                (snap / "external_content").mkdir(parents=True)
+
+                qti_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<questestinterop>\n'
+                    f'  <assessment ident="{qid}" title="S01 - Questionário: Expectativas do Curso">\n'
+                    f'    <item><presentation><material><mattext>{q_text}</mattext></material></presentation></item>\n'
+                    '  </assessment>\n'
+                    '</questestinterop>\n'
+                )
+                def _bank(ident, title):
+                    return (
+                        '<?xml version="1.0" encoding="UTF-8"?>\n'
+                        '<questestinterop>\n'
+                        f'  <objectbank ident="{ident}">\n'
+                        '    <qtimetadata><qtimetadatafield><fieldlabel>bank_title</fieldlabel>'
+                        f'<fieldentry>{title}</fieldentry></qtimetadatafield></qtimetadata>\n'
+                        f'    <item><presentation><material><mattext>{b_text}</mattext></material></presentation></item>\n'
+                        '  </objectbank>\n'
+                        '</questestinterop>\n'
+                    )
+                (snap / qid / "assessment_qti.xml").write_text(qti_xml, encoding="utf-8")
+                (snap / "non_cc_assessments" / f"{qid}.xml.qti").write_text(qti_xml, encoding="utf-8")
+                (snap / "non_cc_assessments" / f"{bid}.xml.qti").write_text(_bank(bid, "Banco Semana 1"), encoding="utf-8")
+                (snap / "non_cc_assessments" / f"{unfiled_en_id}.xml.qti").write_text(_bank(unfiled_en_id, "Unfiled Questions"), encoding="utf-8")
+                (snap / "non_cc_assessments" / f"{unfiled_pt_id}.xml.qti").write_text(_bank(unfiled_pt_id, "Perguntas não arquivadas"), encoding="utf-8")
+                (snap / "external_content" / "lti_231.json").write_text(
+                    f'{{"assignments":[],"export_id":"{export_uuid}"}}\n',
+                    encoding="utf-8",
+                )
+
+            with patch("ai_summarizer.summarize_change", return_value="Atualizado."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Resumo."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Curso.", "impact": "Low"}):
+                diff_weekly = generate_diff_data(str(old_snap), str(new_snap), "CSE110-PT", update_streak=False)
+                diff_block = generate_diff_data(str(old_snap), str(new_snap), "CSE110-PT", update_streak=False, ignore_routine_dates=True)
+
+            # Duplicate non_cc_assessments/<qid>.xml.qti + Unfiled Questions (EN & PT) suppressed in BOTH weekly & block!
+            for diff in (diff_weekly, diff_block):
+                quiz_titles = sorted(item["file_title"] for item in diff["categories"]["quizzes_banks"])
+                self.assertEqual(
+                    quiz_titles,
+                    ["Banco Semana 1", "S01 - Questionário: Expectativas do Curso"],
+                )
+                self.assertEqual(diff["categories"]["other"], [])
+
+    def test_manifest_resource_order_shuffle_is_ignored_while_module_order_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            old_snap.mkdir()
+            new_snap.mkdir()
+
+            m_old = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<manifest xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1">\n'
+                '  <organizations><organization identifier="org_1"><item identifier="LearningModules">\n'
+                '    <item identifier="mod_1"><title>Week 1</title>\n'
+                '      <item identifier="i1" identifierref="r1"><title>Page 1</title></item>\n'
+                '      <item identifier="i2" identifierref="r2"><title>Page 2</title></item>\n'
+                '    </item>\n'
+                '  </item></organization></organizations>\n'
+                '  <resources>\n'
+                '    <resource identifier="r1" type="webcontent"><file href="wiki_content/p1.html"/></resource>\n'
+                '    <resource identifier="r2" type="webcontent"><file href="wiki_content/p2.html"/></resource>\n'
+                '  </resources>\n'
+                '</manifest>\n'
+            )
+            # Only <resources> order shuffled -> must produce zero diff!
+            m_shuffled = m_old.replace(
+                '    <resource identifier="r1" type="webcontent"><file href="wiki_content/p1.html"/></resource>\n'
+                '    <resource identifier="r2" type="webcontent"><file href="wiki_content/p2.html"/></resource>',
+                '    <resource identifier="r2" type="webcontent"><file href="wiki_content/p2.html"/></resource>\n'
+                '    <resource identifier="r1" type="webcontent"><file href="wiki_content/p1.html"/></resource>',
+            )
+            (old_snap / "imsmanifest.xml").write_text(m_old, encoding="utf-8")
+            (new_snap / "imsmanifest.xml").write_text(m_shuffled, encoding="utf-8")
+
+            diff_shuffled = generate_diff_data(str(old_snap), str(new_snap), "CSE110-PT", update_streak=False)
+            self.assertFalse(diff_shuffled["has_changes"])
+            self.assertEqual(diff_shuffled["categories"]["manifest"], [])
+
+            # Reordering actual module items in <organizations> MUST still be detected!
+            m_reordered_mod = m_old.replace(
+                '      <item identifier="i1" identifierref="r1"><title>Page 1</title></item>\n'
+                '      <item identifier="i2" identifierref="r2"><title>Page 2</title></item>',
+                '      <item identifier="i2" identifierref="r2"><title>Page 2</title></item>\n'
+                '      <item identifier="i1" identifierref="r1"><title>Page 1</title></item>',
+            )
+            (new_snap / "imsmanifest.xml").write_text(m_reordered_mod, encoding="utf-8")
+            with patch("ai_summarizer.summarize_change", return_value="Reordered module items."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Reordered."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Reordered.", "impact": "Low"}):
+                diff_real = generate_diff_data(str(old_snap), str(new_snap), "CSE110-PT", update_streak=False)
+            self.assertTrue(diff_real["has_changes"])
+            self.assertEqual(len(diff_real["categories"]["manifest"]), 1)
 
 
 class TestTermReportPipelineAndHtml(unittest.TestCase):
@@ -521,6 +638,8 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
         self.assertEqual(len(captured_prompts), 3)
         for prompt in captured_prompts:
             self.assertIn("Brazilian Portuguese", prompt)
+            self.assertIn("impersonal/passive voice", prompt)
+            self.assertIn("manifest", prompt.lower())
         self.assertIn("this block", captured_prompts[2])
         self.assertIn("neste bloco", captured_prompts[2])
         self.assertNotIn("this week.", captured_prompts[2])

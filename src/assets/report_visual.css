@@ -414,19 +414,28 @@
         }
 
         .file-item {
-            margin-bottom: 16px;
+            margin-bottom: 0;
+            border-bottom: 1px solid #e6edf2;
+        }
+
+        .file-item:last-child {
+            border-bottom: none;
         }
 
         .file-header {
-            padding: 10px 12px !important;
-            border: 1px solid #e6edf2;
-            border-radius: 9px !important;
-            background: #fbfdfe !important;
+            padding: 10px 8px !important;
+            border: none;
+            border-radius: 6px !important;
+            background: transparent !important;
+            transition: background 0.15s ease;
         }
 
         .file-header:hover {
-            border-color: #acd9d3;
-            background: #eefaf8 !important;
+            background: #f2f8f7 !important;
+        }
+
+        .diff-views-container {
+            padding: 8px 8px 14px 12px !important;
         }
 
         .status {

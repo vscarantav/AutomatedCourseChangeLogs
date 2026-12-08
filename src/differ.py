@@ -1,9 +1,19 @@
 import os
 import filecmp
 import difflib
+import html as html_lib
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
+
+
+JSON_EXPORT_ID_RE = re.compile(
+    r'"export_id"\s*:\s*"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"',
+    re.IGNORECASE,
+)
+
+NON_CC_ASSESSMENT_RE = re.compile(r"^non_cc_assessments/(g[a-f0-9]{32})\.xml\.qti$", re.IGNORECASE)
 
 
 CANVAS_DEFAULT_SCHEMA_RE = re.compile(
@@ -221,6 +231,15 @@ def _strip_absorbed_external_xml_lines(
 
     _prune(root)
 
+    # Canvas emits <resources> in arbitrary DB order across exports; sort canonically
+    # so export shuffling never creates false diffs while real <organizations> edits remain.
+    if not is_module_meta:
+        for el in root.iter():
+            if _xml_local_tag(el.tag) == "resources":
+                children = list(el)
+                children.sort(key=lambda r: (r.get("identifier") or "", r.get("type") or ""))
+                el[:] = children
+
     if is_module_meta and affected_module_ids:
         for mod in root.iter():
             if _xml_local_tag(mod.tag) != "module":
@@ -238,6 +257,120 @@ def _strip_absorbed_external_xml_lines(
     # Split tags onto distinct lines for clean line-by-line diffing
     serialized = re.sub(r">\s*<", ">\n<", serialized)
     return [line.strip() for line in serialized.splitlines() if line.strip()]
+
+
+def _extract_display_title(target_path: str, fallback_title: str) -> str:
+    """
+    Resolve a human-readable Canvas title for XML, HTML, and QTI files instead of
+    falling back to opaque Canvas hash filenames (e.g. gfc304.../assessment_qti.xml
+    or non_cc_assessments/g5edd....xml.qti).
+    """
+    if not target_path or not os.path.isfile(target_path):
+        return fallback_title
+    lower = target_path.lower()
+    if os.path.basename(lower) == "imsmanifest.xml":
+        return "Modules Page"
+    if not lower.endswith((".xml", ".html", ".qti")):
+        return fallback_title
+
+    def _title_from_text(content: str):
+        # 1) QTI Quiz: <assessment ident="..." title="Quiz Title">
+        m_ass = re.search(r'<assessment\b[^>]*\btitle="([^"]+)"', content, re.IGNORECASE)
+        if m_ass and m_ass.group(1).strip():
+            return html_lib.unescape(m_ass.group(1).strip())
+        # 2) QTI Question Bank: <fieldlabel>bank_title</fieldlabel><fieldentry>Bank Title</fieldentry>
+        m_bank = re.search(
+            r'<fieldlabel>\s*bank_title\s*</fieldlabel>\s*<fieldentry>(.*?)</fieldentry>',
+            content,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_bank and m_bank.group(1).strip():
+            return html_lib.unescape(m_bank.group(1).strip())
+        # 3) QTI Objectbank title attribute fallback
+        m_obj = re.search(r'<objectbank\b[^>]*\btitle="([^"]+)"', content, re.IGNORECASE)
+        if m_obj and m_obj.group(1).strip():
+            return html_lib.unescape(m_obj.group(1).strip())
+        # 4) Standard HTML/XML <title>...</title>
+        m_title = re.search(r'<title[^>]*>(.*?)</title>', content, re.IGNORECASE | re.DOTALL)
+        if m_title and m_title.group(1).strip():
+            return html_lib.unescape(m_title.group(1).strip())
+        return None
+
+    try:
+        with open(target_path, "r", encoding="utf-8", errors="ignore") as f:
+            found = _title_from_text(f.read(65536))
+            if found:
+                return found
+    except OSError:
+        pass
+
+    # 5) Sibling metadata fallbacks (assessment_meta.xml or assignment_settings.xml)
+    parent_dir = os.path.dirname(target_path)
+    base_name = os.path.basename(lower)
+    sibling_candidates = []
+    if base_name == "assessment_qti.xml":
+        sibling_candidates.append(os.path.join(parent_dir, "assessment_meta.xml"))
+    elif lower.endswith(".html"):
+        sibling_candidates.append(os.path.join(parent_dir, "assignment_settings.xml"))
+
+    for sib in sibling_candidates:
+        if os.path.isfile(sib):
+            try:
+                with open(sib, "r", encoding="utf-8", errors="ignore") as f:
+                    found = _title_from_text(f.read(65536))
+                    if found:
+                        return found
+            except OSError:
+                pass
+
+    return fallback_title
+
+
+def _is_duplicate_non_cc_quiz(normalized_path: str, old_dir: str, new_dir: str) -> bool:
+    """
+    Canvas exports every quiz's QTI twice: once as <id>/assessment_qti.xml and again
+    as non_cc_assessments/<id>.xml.qti. Skip the duplicate copy while keeping
+    standalone question banks in non_cc_assessments/.
+    """
+    m = NON_CC_ASSESSMENT_RE.match(normalized_path)
+    if not m:
+        return False
+    ident = m.group(1)
+    return (
+        os.path.isfile(os.path.join(new_dir, ident, "assessment_qti.xml"))
+        or os.path.isfile(os.path.join(old_dir, ident, "assessment_qti.xml"))
+    )
+
+
+def _is_unfiled_questions_title(title: str) -> bool:
+    """Match Canvas's auto-generated 'Unfiled Questions' / 'Perguntas não arquivadas' banks."""
+    if not title:
+        return False
+    norm = unicodedata.normalize("NFKD", str(title))
+    norm = "".join(ch for ch in norm if not unicodedata.combining(ch)).lower()
+    norm = re.sub(r"\s+", " ", norm).strip()
+    return (
+        "unfiled questions" in norm
+        or "perguntas nao arquivadas" in norm
+        or "questoes nao arquivadas" in norm
+    )
+
+
+def _is_ignored_qti_file(normalized_path: str, old_dir: str, new_dir: str) -> bool:
+    """
+    Skip duplicate non_cc_assessments/<id>.xml.qti copies of quizzes AND skip
+    Canvas's auto-generated 'Unfiled Questions' / 'Perguntas não arquivadas' banks.
+    """
+    if _is_duplicate_non_cc_quiz(normalized_path, old_dir, new_dir):
+        return True
+    if normalized_path.lower().endswith((".qti", "assessment_qti.xml", "assessment_meta.xml")):
+        for base in (new_dir, old_dir):
+            candidate = os.path.join(base, normalized_path)
+            if os.path.isfile(candidate):
+                title = _extract_display_title(candidate, "")
+                if _is_unfiled_questions_title(title):
+                    return True
+    return False
 
 
 def _get_xml_text_content(file_path):
@@ -395,20 +528,10 @@ def generate_diff_data(
     def add_change(file_path, status, diff_lines=None, labels=None, ai_summary=""):
         normalized = file_path.replace('\\', '/')
         
-        file_title = file_path
-        try:
-            target_path = os.path.join(new_dir, file_path)
-            if status == "Deleted":
-                target_path = os.path.join(old_dir, file_path)
-            
-            if os.path.exists(target_path) and target_path.endswith(('.xml', '.html')):
-                with open(target_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                    match = re.search(r'<title[^>]*>(.*?)</title>', content, re.IGNORECASE | re.DOTALL)
-                    if match and match.group(1).strip():
-                        file_title = match.group(1).strip()
-        except:
-            pass
+        target_path = os.path.join(new_dir, file_path)
+        if status == "Deleted":
+            target_path = os.path.join(old_dir, file_path)
+        file_title = _extract_display_title(target_path, file_path)
         
         category = "other"
         if normalized == "imsmanifest.xml":
@@ -444,20 +567,22 @@ def generate_diff_data(
     def process_dircmp(cmp_obj, current_path=""):
         for name in cmp_obj.right_only:
             rel_path = os.path.join(current_path, name)
-            if rel_path.replace("\\", "/") in absorbed_ext_hrefs:
+            norm_rel = rel_path.replace("\\", "/")
+            if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
                 continue
             add_change(rel_path, "Added")
             
         for name in cmp_obj.left_only:
             rel_path = os.path.join(current_path, name)
-            if rel_path.replace("\\", "/") in absorbed_ext_hrefs:
+            norm_rel = rel_path.replace("\\", "/")
+            if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
                 continue
             add_change(rel_path, "Deleted")
             
         for name in cmp_obj.diff_files:
             file_path = os.path.join(current_path, name)
             normalized_fp = file_path.replace("\\", "/")
-            if normalized_fp in absorbed_ext_hrefs:
+            if normalized_fp in absorbed_ext_hrefs or _is_ignored_qti_file(normalized_fp, old_dir, new_dir):
                 continue
             diff_lines = []
             labels = []
@@ -491,12 +616,17 @@ def generate_diff_data(
                                 continue
                             if timestamp_pattern.match(l):
                                 continue
+                            if name.endswith(".json"):
+                                l = JSON_EXPORT_ID_RE.sub('"export_id":""', l)
                             cleaned.append(l)
                         return cleaned
 
                     if (
-                        (absorbed_ext_item_ids or absorbed_ext_resource_ids)
-                        and normalized_fp in {"imsmanifest.xml", "course_settings/module_meta.xml"}
+                        normalized_fp == "imsmanifest.xml"
+                        or (
+                            (absorbed_ext_item_ids or absorbed_ext_resource_ids)
+                            and normalized_fp == "course_settings/module_meta.xml"
+                        )
                     ):
                         is_mod_meta = normalized_fp == "course_settings/module_meta.xml"
                         raw1 = _strip_absorbed_external_xml_lines(

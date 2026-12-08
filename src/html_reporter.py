@@ -560,7 +560,8 @@ PT_SEMANTIC_LABELS = {
 }
 
 PT_SYSTEM_FILE_TITLES = {
-    "imsmanifest.xml": "Estrutura de Módulos (imsmanifest.xml)",
+    "Modules Page": "Página de Módulos",
+    "imsmanifest.xml": "Página de Módulos",
     "course_settings/module_meta.xml": "Metadados de Módulos",
     "course_settings/course_settings.xml": "Configurações do Curso",
     "course_settings/syllabus.html": "Programa do Curso",
@@ -568,7 +569,7 @@ PT_SYSTEM_FILE_TITLES = {
 }
 
 
-def generate_file_item_html(item, lang="en"):
+def generate_file_item_html(item, lang="en", hide_ai_summary=False):
     is_pt = str(lang or "en").lower().startswith(("pt", "port"))
     labels_html = "".join([
         f"<span class='label label-{l.lower().replace('/', '-').replace(' ', '-')}'>"
@@ -601,7 +602,7 @@ def generate_file_item_html(item, lang="en"):
     
     if item["diff_lines"] or attribution_details:
         ai_html = ""
-        if safe_summary:
+        if safe_summary and not hide_ai_summary:
             ai_html = f"<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>{ai_label}</strong> {safe_summary}</div>"
         
         out += f"<div class='diff-views-container' style='display: none; padding-top: 1rem;'>{attribution_details}{ai_html}"
@@ -767,8 +768,13 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
                 continue
 
             category_ai_summary = (c.get("category_ai_summaries") or {}).get(cat_key, "")
+            skip_cat_summary = bool(
+                len(items) == 1
+                and items[0].get("ai_summary")
+                and (items[0].get("diff_lines") or items[0].get("attribution"))
+            )
             category_ai_html = ""
-            if category_ai_summary:
+            if category_ai_summary and not skip_cat_summary:
                 category_ai_html = (
                     "<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); "
                     "border-left: 3px solid var(--accent); padding: 0.8rem; margin-bottom: 1rem; "
@@ -1566,8 +1572,13 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
                 continue
 
             category_ai_summary = (c.get("category_ai_summaries") or {}).get(cat_key, "")
+            skip_cat_summary = bool(
+                len(items) == 1
+                and items[0].get("ai_summary")
+                and items[0].get("diff_lines")
+            )
             category_ai_html = ""
-            if category_ai_summary:
+            if category_ai_summary and not skip_cat_summary:
                 category_ai_html = (
                     "<div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); "
                     "border-left: 3px solid var(--accent); padding: 0.8rem; margin-bottom: 1rem; "

@@ -566,7 +566,12 @@ def _summary_language_instruction(summary_language: str) -> str:
     """Return an explicit output-language instruction when Portuguese summaries are requested."""
     lang = str(summary_language or "English").strip().lower()
     if lang.startswith("port"):
-        return " Write the summary text in natural, professional Brazilian Portuguese (pt-BR)."
+        return (
+            " Write the summary text in natural, professional Brazilian Portuguese (pt-BR). "
+            "Use impersonal/passive voice or clear noun phrasing (e.g., 'Foi adicionado...', "
+            "'O questionário foi publicado...', 'Atualização em...'), never subjectless 3rd-person "
+            "past verbs like 'Adicionou', 'Reordenou', or 'Atualizou'."
+        )
     return ""
 
 
@@ -601,7 +606,7 @@ Context (Full Page Text Snippet):
 Diff (Changes):
 {diff_text}
 
-Provide a very short, direct, and explanatory 1-2 sentence human-readable summary of what changed from the perspective of a teacher or student. Focus only on the substantive change (e.g., "The due date was extended by two days" or "A new paragraph about grading policies was added"). Do not mention UUIDs, HTML tags, or system metadata. Be extremely direct and avoid all conversational filler.{lang_instruction}
+Write a direct summary stating only what changed—preferably 1 short sentence (around 20 words or fewer), expanding slightly only if needed to include all important changes. Start directly with the action or item (e.g., "Added the Instructor Dashboard link to Course Resources.", "The order of items in Week 3 was changed.", or "Extended the Week 3 assignment due date by two days."). If items were reordered or moved on the Modules page, name the specific week/module affected. Use plain Canvas terms (modules, pages, assignments, quizzes, external links)—never mention UUIDs, HTML/XML/QTI tags, manifest files ("manifest"/"manifesto"), system metadata, or add filler commentary about impact.{lang_instruction}
 """
         return _generate_content(api_key, prompt)
     except Exception as e:
@@ -648,14 +653,14 @@ Individual Changes:
 {summaries_text}
 
 Provide two things:
-1. A concise, holistic 2-4 sentence summary of the overarching changes made to the course {period_phrase}. Focus on the impact to the student experience and the significance of the changes.{timeframe_rule}{lang_instruction}
-2. An 'Impact Ranking' which must be EXACTLY one of the following words: Low, Medium, High. Determine this by evaluating how significant the changes are for course maintenance and the student's daily life.
+1. A brief, direct summary stating only the concrete changes made {period_phrase}—preferably 1-2 short sentences (around 35 words or fewer), expanding slightly only when there are many substantive changes so no important update is omitted. Start directly with what changed using plain Canvas terms (never mention internal export/manifest files, XML, or QTI)—avoid filler phrases like "Updates were strictly administrative", "Overall, these changes...", or commentary about having "no impact on the student experience".{timeframe_rule}{lang_instruction}
+2. An 'Impact Ranking' which must be EXACTLY one of the following words: Low, Medium, High, based on how much the changes affect coursework, grading, or navigation.
 
-Special guidance: It is normal for Course Designers to update dates on every assignment when a new {new_period_word} starts. If most or all assignment changes are date updates (due dates, availability, unlock/lock dates, or similar calendar shifts) across the course, include a short explanation that this is probably due to the beginning of a new {new_period_word}. Do not treat that pattern as unusual or alarming.
+Special guidance: If most or all assignment changes are routine due/availability date shifts, briefly note this is likely due to the start of a new {new_period_word}.
 
 Format your response exactly like this:
 Impact: [Low/Medium/High]
-Summary: [Your 2-4 sentence summary]
+Summary: [Your 1-2 sentence direct summary]
 """
         text = _generate_content(api_key, prompt)
         
@@ -712,10 +717,8 @@ Analyze these individual file changes within the "{category_title}" category of 
 Individual Changes:
 {summaries_text}
 
-Provide a very short, direct 1-3 sentence summary of what changed overall in this category.
-Focus on the pattern and student/teacher impact. Do not list every file.
-Special guidance: If most or all changes are assignment date updates (due dates, availability, unlock/lock dates), briefly note this is probably due to the beginning of a new semester.
-Be extremely direct and avoid conversational filler.{lang_instruction}
+Write a short, direct summary of what changed overall in this category—preferably 1 sentence (around 25 words or fewer), expanding slightly only if needed so important changes are not omitted. Start directly with the concrete changes using plain Canvas terms—never mention internal export/manifest files, XML, or QTI, and avoid filler, file-by-file listing, or commentary about student/teacher impact.
+If most or all changes are routine assignment date shifts, briefly note it is likely due to a new block/semester.{lang_instruction}
 """
         return _generate_content(api_key, prompt)
     except Exception as e:
