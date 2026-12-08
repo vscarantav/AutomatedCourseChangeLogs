@@ -1503,6 +1503,41 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         for code in all_course_codes
     )
 
+    canonical_programs = [
+        "Applied Business Management",
+        "Software Development",
+        "Applied Health",
+        "Family and Human Services",
+        "Family History",
+        "Graphic Design",
+        "TEFL",
+        "General Education",
+    ]
+    present_programs = set()
+    for c in courses_data:
+        for p in (c.get("programs") or []):
+            if str(p).strip():
+                present_programs.add(str(p).strip())
+    for s in skipped_courses:
+        for p in (s.get("programs") or []):
+            if str(p).strip():
+                present_programs.add(str(p).strip())
+
+    ordered_programs = [p for p in canonical_programs if p in present_programs] + sorted(
+        p for p in present_programs if p not in canonical_programs
+    )
+    if not ordered_programs:
+        ordered_programs = list(canonical_programs)
+
+    program_options_html = "".join(
+        f'<option value="{html.escape(p, quote=True)}">{html.escape(p)}</option>'
+        for p in ordered_programs
+    )
+
+    def _course_programs_attr(course_obj):
+        progs = [str(p).strip() for p in (course_obj.get("programs") or []) if str(p).strip()]
+        return html.escape("|".join(progs), quote=True)
+
     def _course_lang(course):
         lang = str(course.get("language") or "").strip()
         if lang:
@@ -1520,6 +1555,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         is_pt_course = lang.lower().startswith("port")
         ui_lang = "pt" if is_pt_course else "en"
         safe_lang_attr = html.escape(lang, quote=True)
+        safe_programs_attr = _course_programs_attr(c)
         course_context_html = generate_course_context_html(c)
 
         has_changes_str = "true" if c.get("has_changes", False) else "false"
@@ -1545,7 +1581,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             )
 
         logs_course_html += f"""
-        <div class='course-section accordion' data-course='{safe_course_attr}' data-language='{safe_lang_attr}' data-has-changes='{has_changes_str}'>
+        <div class='course-section accordion' data-course='{safe_course_attr}' data-language='{safe_lang_attr}' data-programs='{safe_programs_attr}' data-has-changes='{has_changes_str}'>
             <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
                 {course_context_html}
                 <div class="course-header-meta">{change_count_html}{impact_badge}<span class="icon">&#9660;</span></div>
@@ -1634,6 +1670,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         is_pt_course = lang.lower().startswith("port")
         ui_lang = "pt" if is_pt_course else "en"
         safe_lang_attr = html.escape(lang, quote=True)
+        safe_programs_attr = _course_programs_attr(c)
         impact = c.get("course_ai_impact", "Medium")
         impact_badge = generate_impact_badge_html(impact, lang=ui_lang)
         course_context_html = generate_course_context_html(c)
@@ -1645,7 +1682,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         summary_text = c.get("course_ai_summary") or fallback_summary
 
         insights_html += f"""
-        <div class="course-insight" data-course="{safe_course_attr}" data-language="{safe_lang_attr}" onclick='openCourse({safe_course_js})'>
+        <div class="course-insight" data-course="{safe_course_attr}" data-language="{safe_lang_attr}" data-programs="{safe_programs_attr}" onclick='openCourse({safe_course_js})'>
             <div style="margin-top: 0; color: var(--accent); width: 80%; font-size: 1.17rem; font-weight: 600;">{course_context_html}</div>
             <span class="term-insight-badges">{impact_badge}</span>
             <p style="margin-bottom: 0; line-height: 1.6;">{summary_text}</p>
@@ -1669,7 +1706,8 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             reason = str(entry.get("reason") or "Baseline recorded for next block")
             skipped_rows_html += (
                 f"<li class='skipped-course-row' data-course='{html.escape(code, quote=True)}' "
-                f"data-language='{html.escape(lang, quote=True)}'>"
+                f"data-language='{html.escape(lang, quote=True)}' "
+                f"data-programs='{_course_programs_attr(entry)}'>"
                 f"<strong>{html.escape(code)}</strong> &mdash; "
                 f"<span style='color: var(--text-muted);'>{html.escape(reason)}</span></li>"
             )
@@ -2062,9 +2100,25 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         gap: 10px;
         flex-wrap: nowrap;
     }
+    #programFilter {
+        min-height: 38px;
+        max-width: 215px;
+        padding: 0 28px 0 12px;
+        border: 1px solid var(--audit-border);
+        border-radius: 10px;
+        background: var(--audit-paper);
+        color: var(--audit-ink);
+        font-size: 0.88rem;
+        font-weight: 600;
+        cursor: pointer;
+        outline: none;
+    }
+    #programFilter:hover, #programFilter:focus {
+        border-color: var(--audit-teal);
+    }
     #courseFilterInput {
         min-height: 38px;
-        width: 210px;
+        width: 190px;
         padding: 0 30px 0 12px;
         border: 1px solid var(--audit-border);
         border-radius: 10px;
@@ -2074,7 +2128,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         font-weight: 600;
         outline: none;
     }
-    @media (max-width: 1180px) {
+    @media (max-width: 1320px) {
         .nav-inner {
             flex-wrap: wrap;
             row-gap: 10px;
@@ -2093,9 +2147,13 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             justify-content: space-between;
             flex-wrap: wrap;
         }
+        #programFilter {
+            flex: 1 1 180px;
+            max-width: 260px;
+        }
         .term-course-search-wrap {
-            flex: 1 1 200px;
-            max-width: 280px;
+            flex: 1 1 180px;
+            max-width: 260px;
         }
         #courseFilterInput {
             width: 100%;
@@ -2137,6 +2195,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         }
     }
     @media (max-width: 640px) {
+        #programFilter,
         .term-course-search-wrap {
             max-width: none;
         }
@@ -2199,6 +2258,17 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         });
     }
 
+    const PT_PROGRAM_LABELS = {
+        'Applied Business Management': 'Gestão Empresarial Aplicada',
+        'Software Development': 'Desenvolvimento de Software',
+        'Applied Health': 'Saúde Aplicada',
+        'Family and Human Services': 'Serviços Familiares e Humanos',
+        'Family History': 'História da Família',
+        'Graphic Design': 'Design Gráfico',
+        'TEFL': 'TEFL',
+        'General Education': 'Educação Geral',
+    };
+
     const UI_STRINGS = {
         en: {
             heroTitle: 'Course Update Report',
@@ -2209,11 +2279,12 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             tabDetails: 'Detailed Changes',
             statChanged: 'Courses w/ Changes',
             statModified: 'Total Items Modified',
+            programDefault: 'Select Program',
             coursePlaceholder: 'Select Courses',
-            sidebarTitle: 'Reports by Block',
+            sidebarTitle: 'Reports History',
             changesHeading: 'Course Changes',
             emptyInsights: 'No courses with content changes match the current filter.',
-            emptyLogs: 'No courses match the current course/language filter.',
+            emptyLogs: 'No courses match the current filter.',
             blockWord: 'Block',
         },
         pt: {
@@ -2225,11 +2296,12 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
             tabDetails: 'Alterações Detalhadas',
             statChanged: 'Cursos com Alterações',
             statModified: 'Itens Modificados',
+            programDefault: 'Selecionar Programa',
             coursePlaceholder: 'Selecionar Cursos',
-            sidebarTitle: 'Relatórios por Bloco',
+            sidebarTitle: 'Histórico de Relatórios',
             changesHeading: 'Alterações nos Cursos',
             emptyInsights: 'Nenhum curso com alterações corresponde ao filtro atual.',
-            emptyLogs: 'Nenhum curso corresponde ao filtro de curso/idioma atual.',
+            emptyLogs: 'Nenhum curso corresponde ao filtro atual.',
             blockWord: 'Bloco',
         }
     };
@@ -2250,6 +2322,17 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         setText('ui-changes-heading', t.changesHeading);
         setText('term-empty-insights', t.emptyInsights);
         setText('term-empty-logs', t.emptyLogs);
+        const progSelect = document.getElementById('programFilter');
+        if (progSelect) {
+            progSelect.setAttribute('aria-label', t.programDefault);
+            Array.from(progSelect.options).forEach(opt => {
+                if (opt.value === 'all') {
+                    opt.textContent = t.programDefault;
+                } else {
+                    opt.textContent = isPt ? (PT_PROGRAM_LABELS[opt.value] || opt.value) : opt.value;
+                }
+            });
+        }
         const searchInput = document.getElementById('courseFilterInput');
         if (searchInput) {
             searchInput.placeholder = t.coursePlaceholder;
@@ -2276,21 +2359,39 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         applyTermFilters();
     }
 
-    function matchesTermFilter(courseCode, language, query) {
+    function matchesTermFilter(courseCode, language, programsAttr, query, activeProgram) {
         const langOk = (activeLanguage === 'all' || (language || '').toLowerCase() === activeLanguage.toLowerCase());
+        const progs = (programsAttr || '').split('|').filter(Boolean);
+        const progOk = (!activeProgram || activeProgram === 'all' || progs.includes(activeProgram));
         const courseOk = (!query || (courseCode || '').toLowerCase().includes(query));
-        return langOk && courseOk;
+        return langOk && progOk && courseOk;
     }
 
     function applyTermFilters() {
         const input = document.getElementById('courseFilterInput');
         const clearBtn = document.getElementById('courseFilterClear');
+        const progSelect = document.getElementById('programFilter');
         const query = input ? input.value.trim().toLowerCase() : '';
+        const activeProgram = progSelect ? progSelect.value : 'all';
         if (clearBtn) clearBtn.style.display = query ? 'inline-block' : 'none';
+
+        // Keep Select Courses suggestions scoped to active language + program
+        const dataList = document.getElementById('courseFilterList');
+        if (dataList) {
+            const matchingCodes = [];
+            document.querySelectorAll('#logs-course .course-section').forEach(el => {
+                if (matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), el.getAttribute('data-programs'), '', activeProgram)) {
+                    const code = el.getAttribute('data-course');
+                    if (code && !matchingCodes.includes(code)) matchingCodes.push(code);
+                }
+            });
+            matchingCodes.sort();
+            dataList.innerHTML = matchingCodes.map(c => `<option value="${escapeHtmlText(c)}"></option>`).join('');
+        }
 
         let visibleInsights = 0;
         document.querySelectorAll('.course-insight').forEach(el => {
-            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), el.getAttribute('data-programs'), query, activeProgram);
             el.style.display = ok ? 'block' : 'none';
             if (ok) visibleInsights++;
         });
@@ -2303,7 +2404,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         const catTotals = {};
 
         document.querySelectorAll('#logs-course .course-section').forEach(el => {
-            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), el.getAttribute('data-programs'), query, activeProgram);
             if (ok) {
                 el.style.display = 'block';
                 visibleCourses++;
@@ -2336,7 +2437,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
 
         let visibleSkipped = 0;
         document.querySelectorAll('.skipped-course-row').forEach(el => {
-            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), query);
+            const ok = matchesTermFilter(el.getAttribute('data-course'), el.getAttribute('data-language'), el.getAttribute('data-programs'), query, activeProgram);
             el.style.display = ok ? 'list-item' : 'none';
             if (ok) visibleSkipped++;
         });
@@ -2490,6 +2591,10 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
                         <button type="button" data-lang="English" onclick="setLanguageFilter('English', this)">English</button>
                         <button type="button" data-lang="Portuguese" onclick="setLanguageFilter('Portuguese', this)">Portuguese</button>
                     </div>
+                    <select id="programFilter" aria-label="Select Program" onchange="applyTermFilters()">
+                        <option value="all">Select Program</option>
+                        {program_options_html}
+                    </select>
                     <div class="term-course-search-wrap">
                         <input id="courseFilterInput" type="search" list="courseFilterList" placeholder="Select Courses" aria-label="Select Courses" oninput="applyTermFilters()" onchange="applyTermFilters()">
                         <button id="courseFilterClear" type="button" aria-label="Clear course filter" title="Clear course filter" onclick="clearCourseFilter()">&times;</button>
@@ -2503,7 +2608,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         <aside class="term-sidebar" aria-label="Select Block Report">
             <details id="term-sidebar-panel" class="term-sidebar-panel" open>
                 <summary class="term-sidebar-header">
-                    <span id="ui-sidebar-title" class="term-sidebar-title">Reports by Block</span>
+                    <span id="ui-sidebar-title" class="term-sidebar-title">Reports History</span>
                     <span class="term-sidebar-caret" aria-hidden="true">&#9660;</span>
                 </summary>
                 <nav id="term-sidebar-nav" aria-label="Course blocks">

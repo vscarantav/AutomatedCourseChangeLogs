@@ -462,6 +462,7 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
                     {
                         "course_code": "BUS105",
                         "language": "English",
+                        "programs": ["Applied Business Management", "Applied Health"],
                         "course_designer": "Designer A",
                         "course_url": "https://byupw.instructure.com/courses/309",
                     },
@@ -535,6 +536,12 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
             html_text = Path(out_path).read_text(encoding="utf-8")
             body_html = html_text.split("<body>", 1)[1]
             # Included controls & data
+            self.assertIn('id="programFilter"', body_html)
+            self.assertLess(body_html.index('id="programFilter"'), body_html.index('id="courseFilterInput"'))
+            self.assertIn("Applied Business Management", body_html)
+            self.assertIn("Applied Health", body_html)
+            self.assertIn('data-programs="Applied Business Management|Applied Health"', body_html)
+            self.assertIn("Selecionar Programa", html_text)
             self.assertIn('id="courseFilterInput"', body_html)
             self.assertIn('id="courseFilterList"', body_html)
             self.assertIn("setLanguageFilter('English'", body_html)
@@ -558,7 +565,7 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
             self.assertIn("Master course link changed since 2026 Block 6", body_html)
             self.assertNotIn("comparison-heading-subtitle", body_html)
             self.assertIn("Course Update Report", body_html)
-            self.assertIn("Reports by Block", body_html)
+            self.assertIn("Reports History", body_html)
             self.assertIn('<h2 id="ui-changes-heading" class="course-changes-heading">Course Changes</h2>', body_html)
             self.assertIn("Compared Course snapshots:", body_html)
             self.assertIn("Versões do curso comparadas:", body_html)

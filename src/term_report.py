@@ -313,6 +313,7 @@ def run_term_report(
     for course in selected_courses:
         code = course["course_code"]
         language = course.get("language") or ("Portuguese" if code.upper().endswith("-PT") else "English")
+        programs = list(course.get("programs") or [])
         course_url = course.get("course_url") or ""
         curr_course_id = extract_course_id(course_url)
 
@@ -324,6 +325,7 @@ def run_term_report(
             skipped_courses.append({
                 "course_code": code,
                 "language": language,
+                "programs": programs,
                 "reason": "No current Master snapshot available.",
             })
             continue
@@ -346,6 +348,7 @@ def run_term_report(
             skipped_courses.append({
                 "course_code": code,
                 "language": language,
+                "programs": programs,
                 "reason": (
                     f"No {prev_block_label} baseline found"
                     + ("; current Master saved for next block." if save_to_block_history else ".")
@@ -358,6 +361,7 @@ def run_term_report(
             skipped_courses.append({
                 "course_code": code,
                 "language": language,
+                "programs": programs,
                 "reason": (
                     f"Master course link changed since {prev_block_label} "
                     f"(Canvas ID {prev_course_id} -> {curr_course_id}); recorded as new baseline."
@@ -377,6 +381,7 @@ def run_term_report(
         )
         diff_data["course_url"] = course_url
         diff_data["language"] = language
+        diff_data["programs"] = programs
         diff_data["comparison"] = {
             "previous_date": prev_meta.get("snapshot_date"),
             "current_date": curr_snap_date,
