@@ -17,7 +17,11 @@ NON_CC_ASSESSMENT_RE = re.compile(r"^non_cc_assessments/(g[a-f0-9]{32})\.xml\.qt
 
 
 CANVAS_DEFAULT_SCHEMA_RE = re.compile(
-    r"^<(?:[a-z0-9_-]+:)?(?:(?:rubric_self_assessment_enabled|hide_points|new_tab)>\s*false\s*</(?:[a-z0-9_-]+:)?(?:rubric_self_assessment_enabled|hide_points|new_tab)|new_tab\s*/)\s*>$",
+    r"^(?:"
+    r"<(?:[a-z0-9_-]+:)?(?:rubric_self_assessment_enabled|hide_points|new_tab)>\s*false\s*</(?:[a-z0-9_-]+:)?(?:rubric_self_assessment_enabled|hide_points|new_tab)>"
+    r"|<(?:[a-z0-9_-]+:)?new_tab\s*/>"
+    r"|<(?:[a-z0-9_-]+:)?time_zone_edited\b[^>]*(?:/>|>.*?</(?:[a-z0-9_-]+:)?time_zone_edited>)"
+    r")$",
     re.IGNORECASE,
 )
 
@@ -421,15 +425,11 @@ def get_semantic_labels(diff_lines):
             if line.startswith('+++') or line.startswith('---'):
                 continue
             text = line[1:].lower()
-            
-            # Content Change
-            if re.search(r'<[p|span|div|a|h\d][^>]*>|&[a-z]+;', text) or (re.search(r'\w{4,}', text) and not re.search(r'^\s*[{}"\',:_-]+\s*$', text) and 'require_lockdown_browser' not in text):
-                labels.add("Content Change")
-            
+
             # Grading Rule
             if 'points_possible' in text or 'grading_type' in text or 'rubric' in text or 'weight' in text:
                 labels.add("Grading Rule")
-                
+
     return sorted(list(labels))
 
 def generate_diff_data(
@@ -529,7 +529,7 @@ def generate_diff_data(
             absorbed_ext_item_ids.update(rec.get("item_ids") or set())
             absorbed_ext_module_ids.update(rec.get("module_ids") or set())
 
-        from ai_summarizer import summarize_change
+        from ai_summarizer import is_backend_noise_summary, summarize_change
         context_text = "\n".join(_format_ext_lines(active_rec, ""))
         ai_summary = summarize_change(
             context_text,
@@ -537,6 +537,8 @@ def generate_diff_data(
             active_rec.get("title") or href,
             summary_language=summary_language,
         )
+        if is_backend_noise_summary(ai_summary):
+            continue
         data["categories"]["external_resources"].append({
             "file_path": href,
             "file_title": active_rec.get("title") or href,
@@ -662,6 +664,7 @@ def generate_diff_data(
                 continue
             diff_lines = []
             labels = []
+            ai_summary = ""
             status = "Modified (Binary/Metadata)"
             
             if name.endswith(('.xml', '.html', '.txt', '.qti', '.json')):
@@ -744,11 +747,13 @@ def generate_diff_data(
                         
                     labels = get_semantic_labels(diff)
                     
-                    from ai_summarizer import summarize_change
+                    from ai_summarizer import is_backend_noise_summary, summarize_change
                     page_content = "\n".join(lines2)
                     ai_summary = summarize_change(
                         page_content, diff, name, summary_language=summary_language
                     )
+                    if is_backend_noise_summary(ai_summary):
+                        continue
                     
                     # Trim extremely long diffs for display
                     if len(diff) > 30:
@@ -760,7 +765,7 @@ def generate_diff_data(
                 except Exception:
                     pass
             
-            add_change(file_path, status, diff_lines, labels, ai_summary=locals().get('ai_summary', ''))
+            add_change(file_path, status, diff_lines, labels, ai_summary=ai_summary)
                 
         for sub_dir, sub_cmp in cmp_obj.subdirs.items():
             process_dircmp(sub_cmp, os.path.join(current_path, sub_dir))

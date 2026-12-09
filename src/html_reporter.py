@@ -587,6 +587,7 @@ def generate_file_item_html(item, lang="en", hide_ai_summary=False):
         f"<span class='label label-{l.lower().replace('/', '-').replace(' ', '-')}'>"
         f"{html.escape(PT_SEMANTIC_LABELS.get(l, l) if is_pt else l)}</span>"
         for l in item["labels"]
+        if str(l).strip().lower() not in {"content change", "alteração de conteúdo", "alteracao de conteudo"}
     ])
     attribution_badge, attribution_details = generate_attribution_html(item)
     raw_title = item.get('file_title', item['file_path'])
@@ -1264,8 +1265,8 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
 </head>
 <body>
     <header class="audit-hero">
-        <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
         <div class="audit-hero-inner">
+            <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
             <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
             <h1>Weekly Course Changes Report</h1>
             <p class="audit-hero-copy">
@@ -1495,14 +1496,9 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         "other": "Outros Arquivos",
     }
 
-    impact_order = {"High": 0, "Medium": 1, "Low": 2}
-    courses_by_impact = sorted(
+    courses_sorted = sorted(
         courses_data,
-        key=lambda c: (
-            impact_order.get(c.get("course_ai_impact"), 3),
-            0 if c.get("has_changes") else 1,
-            str(c.get("course_name", "")),
-        ),
+        key=lambda c: str(c.get("course_name", "")).casefold(),
     )
 
     all_course_codes = sorted({
@@ -1556,7 +1552,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
     # TAB: DETAILED CHANGES BY COURSE
     # -----------------------------------------
     logs_course_html = ""
-    for c in courses_by_impact:
+    for c in courses_sorted:
         course_name = str(c.get("course_name", "Unknown"))
         safe_course_attr = html.escape(course_name, quote=True)
         lang = _course_lang(c)
@@ -1663,10 +1659,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
 
     insights_courses = [c for c in courses_data if c.get("has_changes")]
     insights_courses.sort(
-        key=lambda c: (
-            impact_order.get(c.get("course_ai_impact", "Medium"), 1),
-            str(c.get("course_name", "")),
-        )
+        key=lambda c: str(c.get("course_name", "")).casefold()
     )
 
     insights_html = ""
@@ -2535,8 +2528,8 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
 </head>
 <body>
     <header class="audit-hero">
-        <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
         <div class="audit-hero-inner">
+            <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
             <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
             <h1 id="ui-hero-title">{hero_title}</h1>
             <p id="ui-hero-copy" class="audit-hero-copy">

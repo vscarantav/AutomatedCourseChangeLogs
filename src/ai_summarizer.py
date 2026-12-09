@@ -9,6 +9,15 @@ from google.genai import types
 
 MODEL_NAME = "gemini-3.8-flash"
 
+BACKEND_NOISE_MARKER = "[IGNORE_BACKEND_NOISE]"
+
+
+def is_backend_noise_summary(summary: str) -> bool:
+    """Return True when Gemini flagged a diff as irrelevant Canvas backend/export noise."""
+    if not summary:
+        return False
+    return BACKEND_NOISE_MARKER in str(summary).upper()
+
 VALID_DISCREPANCY_TYPES = {
     "missing": "Missing",
     "extra": "Extra",
@@ -606,7 +615,11 @@ Context (Full Page Text Snippet):
 Diff (Changes):
 {diff_text}
 
-Write a direct summary stating only what changed—preferably 1 short sentence (around 20 words or fewer), expanding slightly only if needed to include all important changes. Start directly with the action or item (e.g., "Added the Instructor Dashboard link to Course Resources.", "The order of items in Week 3 was changed.", or "Extended the Week 3 assignment due date by two days."). If items were reordered or moved on the Modules page, name the specific week/module affected. Use plain Canvas terms (modules, pages, assignments, quizzes, external links)—never mention UUIDs, HTML/XML/QTI tags, manifest files ("manifest"/"manifesto"), system metadata, or add filler commentary about impact.{lang_instruction}
+First, decide whether the diff is **purely** automatic Canvas LMS backend/export/system noise with **zero** visible or functional effect for instructors or students—for example: internal IDs/UUIDs/hashes/migration_ids/export_ids, timezone-edited metadata stamps, Canvas default boolean or schema flags, internal resource reordering, empty XML attribute normalization, whitespace-only or HTML attribute-order changes with identical rendered output, or internal QTI/LTI/Canvas export metadata.
+If it is **exclusively** irrelevant Canvas backend noise, reply with ONLY the exact token `{BACKEND_NOISE_MARKER}` (in English, with no extra words, punctuation, or explanation).
+Do NOT return `{BACKEND_NOISE_MARKER}` if there is ANY real change to visible text, wording, typo fixes, links, images, files, points, rubrics, grading weights, module item order, publish/unpublish status, quiz questions/answers, or course settings—summarize those normally.
+
+Otherwise, write a direct summary stating only what changed—preferably 1 short sentence (around 20 words or fewer), expanding slightly only if needed to include all important changes. Start directly with the action or item (e.g., "Added the Instructor Dashboard link to Course Resources.", "The order of items in Week 3 was changed.", or "Extended the Week 3 assignment due date by two days."). If items were reordered or moved on the Modules page, name the specific week/module affected. Use plain Canvas terms (modules, pages, assignments, quizzes, external links)—never mention UUIDs, HTML/XML/QTI tags, manifest files ("manifest"/"manifesto"), system metadata, or add filler commentary about impact.{lang_instruction}
 """
         return _generate_content(api_key, prompt)
     except Exception as e:
@@ -628,7 +641,13 @@ def summarize_course_changes(
         return {"summary": "No AI summaries available to aggregate.", "impact": "N/A"}
         
     try:
-        summaries_text = "\n".join([f"- {s}" for s in file_summaries if s and not s.startswith("AI Summarization disabled") and not s.startswith("AI Summarization failed")])
+        summaries_text = "\n".join([
+            f"- {s}" for s in file_summaries
+            if s
+            and not is_backend_noise_summary(s)
+            and not s.startswith("AI Summarization disabled")
+            and not s.startswith("AI Summarization failed")
+        ])
         if not summaries_text.strip():
             return {"summary": "No substantive changes were able to be summarized by the AI.", "impact": "Low"}
 
@@ -698,7 +717,10 @@ def summarize_category_changes(
 
     usable = [
         s for s in file_summaries
-        if s and not s.startswith("AI Summarization disabled") and not s.startswith("AI Summarization failed")
+        if s
+        and not is_backend_noise_summary(s)
+        and not s.startswith("AI Summarization disabled")
+        and not s.startswith("AI Summarization failed")
     ]
     if not usable:
         return ""

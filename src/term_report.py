@@ -8,6 +8,8 @@ import re
 import tempfile
 from typing import List, Optional, Tuple
 
+from dotenv import load_dotenv
+
 from block_history import (
     DEFAULT_RETENTION_BLOCKS,
     extract_course_id,
@@ -225,6 +227,7 @@ def run_term_report(
       pruning block_history/, and write to a separate `_sample` report filename.
     """
     today = day or datetime.date.today()
+    load_dotenv(os.path.join(root_dir, ".env"))
     today_iso = today.isoformat()
     week_monday_iso = week_start_date(today).isoformat()
 

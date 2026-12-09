@@ -490,19 +490,23 @@ class TestBlockHistoryAndDiffer(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-            # 4) course_settings/module_meta.xml with ONLY namespaced unlock_at + trailing title space + new_tab false -> ignored in term mode
+            # 4) course_settings/module_meta.xml with ONLY namespaced unlock_at + trailing title space + new_tab false + time_zone_edited -> ignored in term mode
             (old_snap / "course_settings" / "module_meta.xml").write_text(
                 "<modules>\n<ns0:module>\n<ns0:title>Course Resources (Do NOT Publish)</ns0:title>\n"
                 "<ns0:unlock_at>2026-10-31T00:00:00</ns0:unlock_at>\n"
                 "<ns0:title>W01 Quiz: Syllabus </ns0:title>\n"
-                "<ns0:new_tab />\n</ns0:module>\n</modules>\n",
+                "<ns0:new_tab />\n"
+                "<time_zone_edited>Mountain Time (US &amp; Canada)</time_zone_edited>\n"
+                "</ns0:module>\n</modules>\n",
                 encoding="utf-8",
             )
             (new_snap / "course_settings" / "module_meta.xml").write_text(
                 "<modules>\n<ns0:module>\n<ns0:title>Course Resources (Do NOT Publish)</ns0:title>\n"
                 "<ns0:unlock_at>2027-01-09T00:00:00</ns0:unlock_at>\n"
                 "<ns0:title>W01 Quiz: Syllabus</ns0:title>\n"
-                "<ns0:new_tab>false</ns0:new_tab>\n</ns0:module>\n</modules>\n",
+                "<ns0:new_tab>false</ns0:new_tab>\n"
+                "<time_zone_edited>UTC</time_zone_edited>\n"
+                "</ns0:module>\n</modules>\n",
                 encoding="utf-8",
             )
 
@@ -545,6 +549,70 @@ class TestBlockHistoryAndDiffer(unittest.TestCase):
             self.assertEqual(
                 [i["file_title"] for i in diff["categories"]["course_settings"]],
                 ["Assignment Groups & Weights"],
+            )
+
+    def test_ai_backend_noise_marker_drops_item_and_hides_unchanged_course(self):
+        from ai_summarizer import BACKEND_NOISE_MARKER, is_backend_noise_summary
+
+        self.assertTrue(is_backend_noise_summary(BACKEND_NOISE_MARKER))
+        self.assertTrue(is_backend_noise_summary("  [ignore_backend_noise]  "))
+        self.assertFalse(is_backend_noise_summary("Updated Week 1 quiz instructions."))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            (old_snap / "wiki_content").mkdir(parents=True)
+            (new_snap / "wiki_content").mkdir(parents=True)
+
+            # Single file whose diff Gemini flags as Canvas backend noise -> course has no changes
+            (old_snap / "wiki_content" / "meta.xml").write_text(
+                "<meta>\n<canvas_internal_flag>alpha</canvas_internal_flag>\n</meta>\n",
+                encoding="utf-8",
+            )
+            (new_snap / "wiki_content" / "meta.xml").write_text(
+                "<meta>\n<canvas_internal_flag>beta-longer</canvas_internal_flag>\n</meta>\n",
+                encoding="utf-8",
+            )
+
+            with patch("ai_summarizer.summarize_change", return_value=BACKEND_NOISE_MARKER), \
+                 patch("ai_summarizer.summarize_category_changes") as mock_cat, \
+                 patch("ai_summarizer.summarize_course_changes") as mock_course:
+                diff_only_noise = generate_diff_data(
+                    str(old_snap), str(new_snap), "BUS105", update_streak=False
+                )
+
+            self.assertFalse(diff_only_noise["has_changes"])
+            self.assertEqual(diff_only_noise["categories"]["pages"], [])
+            mock_cat.assert_not_called()
+            mock_course.assert_not_called()
+
+            # Add a real page edit alongside the backend-noise file -> only the real edit survives
+            (old_snap / "wiki_content" / "real.html").write_text(
+                "<html><head><title>Week 1 Overview</title></head><body><p>Old instructions.</p></body></html>",
+                encoding="utf-8",
+            )
+            (new_snap / "wiki_content" / "real.html").write_text(
+                "<html><head><title>Week 1 Overview</title></head><body><p>Updated instructions with rubric details.</p></body></html>",
+                encoding="utf-8",
+            )
+
+            def fake_summarize(_content, _diff, fname, summary_language="English"):
+                if fname == "meta.xml":
+                    return BACKEND_NOISE_MARKER
+                return "Updated Week 1 Overview instructions."
+
+            with patch("ai_summarizer.summarize_change", side_effect=fake_summarize), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Updated Week 1 Overview instructions."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Updated Week 1 Overview.", "impact": "Low"}):
+                diff_mixed = generate_diff_data(
+                    str(old_snap), str(new_snap), "BUS105", update_streak=False
+                )
+
+            self.assertTrue(diff_mixed["has_changes"])
+            self.assertEqual(
+                [i["file_title"] for i in diff_mixed["categories"]["pages"]],
+                ["Week 1 Overview"],
             )
 
 
