@@ -17,9 +17,26 @@ NON_CC_ASSESSMENT_RE = re.compile(r"^non_cc_assessments/(g[a-f0-9]{32})\.xml\.qt
 
 
 CANVAS_DEFAULT_SCHEMA_RE = re.compile(
-    r"^<(?:rubric_self_assessment_enabled|hide_points)>\s*false\s*</(?:rubric_self_assessment_enabled|hide_points)>$",
+    r"^<(?:[a-z0-9_-]+:)?(?:(?:rubric_self_assessment_enabled|hide_points|new_tab)>\s*false\s*</(?:[a-z0-9_-]+:)?(?:rubric_self_assessment_enabled|hide_points|new_tab)|new_tab\s*/)\s*>$",
     re.IGNORECASE,
 )
+
+XML_TITLE_LINE_RE = re.compile(
+    r"^(<(?:[a-z0-9_-]+:)?title\b[^>]*>)(.*?)(</(?:[a-z0-9_-]+:)?title>)$",
+    re.IGNORECASE,
+)
+
+SYSTEM_FILE_TITLES = {
+    "imsmanifest.xml": "Modules Page",
+    "course_settings/module_meta.xml": "Modules Layout",
+    "course_settings/assignment_groups.xml": "Assignment Groups & Weights",
+    "course_settings/files_meta.xml": "Course Files",
+    "course_settings/course_settings.xml": "Course Settings",
+    "course_settings/syllabus.html": "Syllabus",
+    "course_settings/context.xml": "Course Context",
+    "course_settings/rubrics.xml": "Rubrics",
+    "course_settings/media_tracks.xml": "Media Captions & Tracks",
+}
 
 ROUTINE_DATE_XML_TAGS = (
     "due_at",
@@ -39,7 +56,7 @@ ROUTINE_DATE_XML_TAGS = (
 )
 _ROUTINE_TAG_ALT = "|".join(ROUTINE_DATE_XML_TAGS)
 ROUTINE_DATE_XML_RE = re.compile(
-    rf"^<(?:(?:{_ROUTINE_TAG_ALT})\b[^>]*(?:/>|>.*?</(?:{_ROUTINE_TAG_ALT})>))$",
+    rf"^<(?:[a-z0-9_-]+:)?(?:{_ROUTINE_TAG_ALT})\b[^>]*(?:/>|>.*?</(?:[a-z0-9_-]+:)?(?:{_ROUTINE_TAG_ALT})>)$",
     re.IGNORECASE,
 )
 
@@ -267,6 +284,9 @@ def _extract_display_title(target_path: str, fallback_title: str) -> str:
     """
     if not target_path or not os.path.isfile(target_path):
         return fallback_title
+    norm_fallback = (fallback_title or "").replace("\\", "/").lower()
+    if norm_fallback in SYSTEM_FILE_TITLES:
+        return SYSTEM_FILE_TITLES[norm_fallback]
     lower = target_path.lower()
     if os.path.basename(lower) == "imsmanifest.xml":
         return "Modules Page"
@@ -290,8 +310,12 @@ def _extract_display_title(target_path: str, fallback_title: str) -> str:
         m_obj = re.search(r'<objectbank\b[^>]*\btitle="([^"]+)"', content, re.IGNORECASE)
         if m_obj and m_obj.group(1).strip():
             return html_lib.unescape(m_obj.group(1).strip())
-        # 4) Standard HTML/XML <title>...</title>
-        m_title = re.search(r'<title[^>]*>(.*?)</title>', content, re.IGNORECASE | re.DOTALL)
+        # 4) Standard HTML/XML <title>...</title> or namespaced <blti:title>...</blti:title>
+        m_title = re.search(
+            r'<(?:[a-z0-9_-]+:)?title[^>]*>(.*?)</(?:[a-z0-9_-]+:)?title>',
+            content,
+            re.IGNORECASE | re.DOTALL,
+        )
         if m_title and m_title.group(1).strip():
             return html_lib.unescape(m_title.group(1).strip())
         return None
@@ -546,12 +570,14 @@ def generate_diff_data(
             category = "course_settings"
         elif "discussion_topics" in normalized:
             category = "discussions"
+        elif "lti_resource_links" in normalized:
+            category = "external_resources"
         elif "web_resources" in normalized:
             category = "files_media"
         elif normalized in resource_categories:
             category = resource_categories[normalized]
         else:
-            if re.match(r'^[a-f0-9]{32}', normalized) or "assignment" in normalized:
+            if re.match(r'^g?[a-f0-9]{32}(?:/|$)', normalized, re.IGNORECASE) or "assignment" in normalized:
                 category = "assignments"
                 
         data["categories"][category].append({
@@ -563,21 +589,71 @@ def generate_diff_data(
             "ai_summary": ai_summary
         })
         data["has_changes"] = True
-            
+
+    seen_lti_titles = set()
+
+    def _add_only_entry(rel_path, status, base_dir):
+        norm_rel = rel_path.replace("\\", "/")
+        if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
+            return
+        full_path = os.path.join(base_dir, rel_path)
+        if os.path.isdir(full_path):
+            try:
+                entries = sorted(os.listdir(full_path))
+            except OSError:
+                return
+            entry_set = set(entries)
+            # Canvas quiz folder (<id>/assessment_meta.xml + assessment_qti.xml): emit 1 titled quiz item
+            if "assessment_meta.xml" in entry_set or "assessment_qti.xml" in entry_set:
+                rep = "assessment_meta.xml" if "assessment_meta.xml" in entry_set else "assessment_qti.xml"
+                rep_rel = os.path.join(rel_path, rep)
+                rep_norm = rep_rel.replace("\\", "/")
+                if rep_norm not in absorbed_ext_hrefs and not _is_ignored_qti_file(rep_norm, old_dir, new_dir):
+                    add_change(rep_rel, status)
+                return
+            # Canvas assignment folder (<id>/assignment_settings.xml + *.html): emit 1 titled assignment item
+            if "assignment_settings.xml" in entry_set:
+                rep_rel = os.path.join(rel_path, "assignment_settings.xml")
+                add_change(rep_rel, status)
+                return
+            if re.match(r"^g?[a-f0-9]{32}$", os.path.basename(rel_path), re.IGNORECASE):
+                html_files = [e for e in entries if e.lower().endswith(".html")]
+                if html_files:
+                    add_change(os.path.join(rel_path, html_files[0]), status)
+                    return
+            # Generic added/deleted directory (e.g. lti_resource_links/, web_resources/sub/): walk files
+            for walk_root, _, walk_files in os.walk(full_path):
+                for fname in sorted(walk_files):
+                    file_full = os.path.join(walk_root, fname)
+                    file_rel = os.path.relpath(file_full, base_dir)
+                    file_norm = file_rel.replace("\\", "/")
+                    if file_norm in absorbed_ext_hrefs or _is_ignored_qti_file(file_norm, old_dir, new_dir):
+                        continue
+                    if "lti_resource_links" in file_norm:
+                        lti_title = _extract_display_title(file_full, file_rel)
+                        lti_key = (status, lti_title.casefold())
+                        if lti_key in seen_lti_titles:
+                            continue
+                        seen_lti_titles.add(lti_key)
+                    add_change(file_rel, status)
+            return
+
+        if "lti_resource_links" in norm_rel:
+            lti_title = _extract_display_title(full_path, rel_path)
+            lti_key = (status, lti_title.casefold())
+            if lti_key in seen_lti_titles:
+                return
+            seen_lti_titles.add(lti_key)
+        add_change(rel_path, status)
+
     def process_dircmp(cmp_obj, current_path=""):
         for name in cmp_obj.right_only:
             rel_path = os.path.join(current_path, name)
-            norm_rel = rel_path.replace("\\", "/")
-            if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
-                continue
-            add_change(rel_path, "Added")
-            
+            _add_only_entry(rel_path, "Added", new_dir)
+
         for name in cmp_obj.left_only:
             rel_path = os.path.join(current_path, name)
-            norm_rel = rel_path.replace("\\", "/")
-            if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
-                continue
-            add_change(rel_path, "Deleted")
+            _add_only_entry(rel_path, "Deleted", old_dir)
             
         for name in cmp_obj.diff_files:
             file_path = os.path.join(current_path, name)
@@ -618,6 +694,10 @@ def generate_diff_data(
                                 continue
                             if name.endswith(".json"):
                                 l = JSON_EXPORT_ID_RE.sub('"export_id":""', l)
+                            m_title_line = XML_TITLE_LINE_RE.match(l)
+                            if m_title_line:
+                                norm_inner = re.sub(r"\s+", " ", m_title_line.group(2)).strip()
+                                l = f"{m_title_line.group(1)}{norm_inner}{m_title_line.group(3)}"
                             cleaned.append(l)
                         return cleaned
 

@@ -562,10 +562,22 @@ PT_SEMANTIC_LABELS = {
 PT_SYSTEM_FILE_TITLES = {
     "Modules Page": "Página de Módulos",
     "imsmanifest.xml": "Página de Módulos",
-    "course_settings/module_meta.xml": "Metadados de Módulos",
+    "Modules Layout": "Estrutura dos Módulos",
+    "course_settings/module_meta.xml": "Estrutura dos Módulos",
+    "Assignment Groups & Weights": "Grupos de Tarefas e Pesos",
+    "course_settings/assignment_groups.xml": "Grupos de Tarefas e Pesos",
+    "Course Files": "Arquivos do Curso",
+    "course_settings/files_meta.xml": "Arquivos do Curso",
+    "Course Settings": "Configurações do Curso",
     "course_settings/course_settings.xml": "Configurações do Curso",
-    "course_settings/syllabus.html": "Programa do Curso",
+    "Syllabus": "Plano de Ensino",
+    "course_settings/syllabus.html": "Plano de Ensino",
+    "Course Context": "Contexto do Curso",
+    "course_settings/context.xml": "Contexto do Curso",
+    "Rubrics": "Rubricas",
     "course_settings/rubrics.xml": "Rubricas",
+    "Media Captions & Tracks": "Legendas e Faixas de Mídia",
+    "course_settings/media_tracks.xml": "Legendas e Faixas de Mídia",
 }
 
 

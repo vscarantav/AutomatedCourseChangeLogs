@@ -451,6 +451,102 @@ class TestBlockHistoryAndDiffer(unittest.TestCase):
             self.assertTrue(diff_real["has_changes"])
             self.assertEqual(len(diff_real["categories"]["manifest"]), 1)
 
+    def test_added_deleted_hash_folders_and_course_settings_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_snap = root / "old"
+            new_snap = root / "new"
+            (old_snap / "course_settings").mkdir(parents=True)
+            (new_snap / "course_settings").mkdir(parents=True)
+
+            # 1) Added assignment folder (g<32hex>/) -> assignments with real title (not 'other')
+            asgn_dir = new_snap / "g2c9736721a3842a76e976b93c9aa0720"
+            asgn_dir.mkdir()
+            (asgn_dir / "assignment_settings.xml").write_text(
+                "<assignment><title>S07 End of Course Evaluation</title></assignment>",
+                encoding="utf-8",
+            )
+            (asgn_dir / "eval.html").write_text("<html><body>Eval</body></html>", encoding="utf-8")
+
+            # 2) Deleted quiz folder (g<32hex>/) -> quizzes_banks with real title (not 'other')
+            quiz_dir = old_snap / "g353a6c5371d03c5aa60ba5ba58ac0184"
+            quiz_dir.mkdir()
+            (quiz_dir / "assessment_meta.xml").write_text(
+                "<quiz><title>W01 Course Content Quiz</title></quiz>",
+                encoding="utf-8",
+            )
+            (quiz_dir / "assessment_qti.xml").write_text(
+                '<questestinterop><assessment ident="g353a6c5371d03c5aa60ba5ba58ac0184" title="W01 Course Content Quiz"></assessment></questestinterop>',
+                encoding="utf-8",
+            )
+
+            # 3) Added lti_resource_links folder -> deduplicated external_resources with <blti:title>
+            lti_dir = new_snap / "lti_resource_links"
+            lti_dir.mkdir()
+            for idx in (1, 2):
+                (lti_dir / f"g{idx:032x}.xml").write_text(
+                    '<cartridge_basiclti_link xmlns:blti="http://www.imsglobal.org/xsd/imsbasiclti_v1p0">'
+                    '<blti:title>Mobius LTI 1.3</blti:title></cartridge_basiclti_link>',
+                    encoding="utf-8",
+                )
+
+            # 4) course_settings/module_meta.xml with ONLY namespaced unlock_at + trailing title space + new_tab false -> ignored in term mode
+            (old_snap / "course_settings" / "module_meta.xml").write_text(
+                "<modules>\n<ns0:module>\n<ns0:title>Course Resources (Do NOT Publish)</ns0:title>\n"
+                "<ns0:unlock_at>2026-10-31T00:00:00</ns0:unlock_at>\n"
+                "<ns0:title>W01 Quiz: Syllabus </ns0:title>\n"
+                "<ns0:new_tab />\n</ns0:module>\n</modules>\n",
+                encoding="utf-8",
+            )
+            (new_snap / "course_settings" / "module_meta.xml").write_text(
+                "<modules>\n<ns0:module>\n<ns0:title>Course Resources (Do NOT Publish)</ns0:title>\n"
+                "<ns0:unlock_at>2027-01-09T00:00:00</ns0:unlock_at>\n"
+                "<ns0:title>W01 Quiz: Syllabus</ns0:title>\n"
+                "<ns0:new_tab>false</ns0:new_tab>\n</ns0:module>\n</modules>\n",
+                encoding="utf-8",
+            )
+
+            # 5) course_settings/assignment_groups.xml real change -> friendly title 'Assignment Groups & Weights'
+            (old_snap / "course_settings" / "assignment_groups.xml").write_text(
+                "<assignmentGroups>\n<assignmentGroup><title>Learning Activities</title><group_weight>50.0</group_weight></assignmentGroup>\n</assignmentGroups>\n",
+                encoding="utf-8",
+            )
+            (new_snap / "course_settings" / "assignment_groups.xml").write_text(
+                "<assignmentGroups>\n<assignmentGroup><title>Learning Activities</title><group_weight>40.0</group_weight></assignmentGroup>\n"
+                "<assignmentGroup><title>Coding Challenges</title><group_weight>15.0</group_weight></assignmentGroup>\n</assignmentGroups>\n",
+                encoding="utf-8",
+            )
+
+            with patch("ai_summarizer.summarize_change", return_value="Updated weights."), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Updated."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value=("Updated.", "Medium")):
+                diff = generate_diff_data(
+                    str(old_snap),
+                    str(new_snap),
+                    "CSE300",
+                    update_streak=False,
+                    ignore_routine_dates=True,
+                )
+
+            self.assertEqual(diff["categories"]["other"], [])
+            self.assertEqual(
+                [(i["status"], i["file_title"]) for i in diff["categories"]["assignments"]],
+                [("Added", "S07 End of Course Evaluation")],
+            )
+            self.assertEqual(
+                [(i["status"], i["file_title"]) for i in diff["categories"]["quizzes_banks"]],
+                [("Deleted", "W01 Course Content Quiz")],
+            )
+            self.assertEqual(
+                [(i["status"], i["file_title"]) for i in diff["categories"]["external_resources"]],
+                [("Added", "Mobius LTI 1.3")],
+            )
+            # module_meta.xml noise was filtered; assignment_groups.xml has friendly title
+            self.assertEqual(
+                [i["file_title"] for i in diff["categories"]["course_settings"]],
+                ["Assignment Groups & Weights"],
+            )
+
 
 class TestTermReportPipelineAndHtml(unittest.TestCase):
     def test_scheduled_run_skips_replaced_master_prunes_and_sets_idempotency(self):
