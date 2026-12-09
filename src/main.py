@@ -7,7 +7,11 @@ from imscc_handler import extract_imscc
 from differ import generate_diff_data
 from content_attributor import attribute_course_changes
 from page_attributor import course_id_from_url
-from html_reporter import generate_html_report
+from html_reporter import (
+    build_weekly_reports_index,
+    generate_html_report,
+    write_weekly_reports_index_js,
+)
 from emailer import send_report
 from link_auditor import find_inaccessible_google_exports
 from parity_comparer import enrich_courses_with_en_pt_parity
@@ -134,7 +138,13 @@ def main(courses=None):
     except Exception as e:
         print(f"EN/PT parity enrichment failed: {e}")
         
-    full_report_html = generate_html_report(report_date, courses_data, default_designer="all")
+    weekly_entries = build_weekly_reports_index(root_dir, current_date=report_date)
+    full_report_html = generate_html_report(
+        report_date,
+        courses_data,
+        default_designer="all",
+        available_reports=weekly_entries,
+    )
     
     reports_dir = os.path.join(root_dir, 'reports')
     os.makedirs(reports_dir, exist_ok=True)
@@ -142,6 +152,7 @@ def main(courses=None):
     master_report_path = os.path.join(reports_dir, f"report_{report_date}.html")
     with open(master_report_path, 'w', encoding='utf-8') as f:
         f.write(full_report_html)
+    write_weekly_reports_index_js(root_dir, weekly_entries)
         
     print(f"\nWeekly report saved to {master_report_path}")
     

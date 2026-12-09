@@ -332,6 +332,61 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertNotIn("javascript:", report)
         self.assertIn("<span class='course-name'>TEST101</span>", report)
 
+    def test_weekly_sidebar_groups_by_year_month_week_and_excludes_templates(self):
+        import tempfile
+        from html_reporter import build_weekly_reports_index, write_weekly_reports_index_js
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = os.path.join(tmp, "reports")
+            os.makedirs(reports_dir)
+            for fname in (
+                "report_2026-11-23.html",
+                "report_2026-11-30.html",
+                "report_2026-12-07.html",
+                "report_2026-11-16_visual_template.html",
+                "Test 11-18.html",
+                "term_report_2027_Term1.html",
+            ):
+                content = (
+                    '<html><body><nav id="weekly-sidebar-nav"></nav></body></html>'
+                    if fname == "report_2026-11-30.html"
+                    else "<html><body>legacy report</body></html>"
+                )
+                with open(os.path.join(reports_dir, fname), "w", encoding="utf-8") as fh:
+                    fh.write(content)
+
+            entries = build_weekly_reports_index(tmp, current_date="2026-12-07")
+            self.assertEqual(
+                [(e["filename"], e["has_sidebar"]) for e in entries],
+                [
+                    ("report_2026-12-07.html", True),
+                    ("report_2026-11-30.html", True),
+                    ("report_2026-11-23.html", False),
+                ],
+            )
+            idx_path = write_weekly_reports_index_js(tmp, entries)
+            self.assertTrue(os.path.isfile(idx_path))
+
+            report = generate_html_report(
+                "2026-12-07",
+                [make_course("https://canvas.example.edu/courses/123")],
+                available_reports=entries,
+            )
+            body = report.split("<body>", 1)[1]
+            self.assertIn('class="weekly-sidebar"', body)
+            self.assertIn("Reports History", body)
+            self.assertIn("2026", body)
+            self.assertIn("December", body)
+            self.assertIn("November", body)
+            self.assertIn(">Dec 7<", body)
+            self.assertNotIn("Week of Dec 7", body)
+            # Modern report with sidebar opens in same tab; legacy report opens in new tab
+            self.assertIn('href="report_2026-11-30.html"><span', body)
+            self.assertIn('href="report_2026-11-23.html" target="_blank" rel="noopener noreferrer"', body)
+            self.assertNotIn("visual_template", body)
+            self.assertNotIn("Test 11-18", body)
+            self.assertIn('src="weekly_reports_index.js"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 import base64
 import html
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -639,7 +640,161 @@ def generate_file_item_html(item, lang="en", hide_ai_summary=False):
     out += "</div>"
     return out
 
-def generate_html_report(year_week: str, courses_data: list, default_designer: str = "all"):
+WEEKLY_REPORT_FILENAME_RE = re.compile(r"^report_(\d{4})-(\d{2})-(\d{2})\.html$")
+
+
+def build_weekly_reports_index(root_dir: str, current_date: str = None) -> list:
+    """
+    Scan reports/ for official weekly reports matching report_YYYY-MM-DD.html
+    (excluding templates, tests, and term reports) and return newest-first entries
+    grouped cleanly by Year -> Month -> Week/Date in the sidebar.
+    """
+    reports_dir = os.path.join(root_dir, "reports")
+    by_date = {}
+
+    def _file_has_weekly_sidebar(fpath: str) -> bool:
+        try:
+            with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+                return 'id="weekly-sidebar-nav"' in fh.read()
+        except OSError:
+            return False
+
+    def _add_date(date_str: str, has_sidebar: bool = False):
+        try:
+            dt = datetime.strptime(str(date_str)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return
+        iso = dt.isoformat()
+        short_month = dt.strftime("%b")
+        by_date[iso] = {
+            "date": iso,
+            "year": dt.year,
+            "month": dt.month,
+            "month_name": dt.strftime("%B"),
+            "day": dt.day,
+            "label": f"{short_month} {dt.day}",
+            "full_date": f"{short_month} {dt.day}, {dt.year}",
+            "filename": f"report_{iso}.html",
+            "has_sidebar": bool(has_sidebar),
+        }
+
+    if os.path.isdir(reports_dir):
+        for name in os.listdir(reports_dir):
+            m = WEEKLY_REPORT_FILENAME_RE.match(name)
+            if m:
+                fpath = os.path.join(reports_dir, name)
+                _add_date(
+                    f"{m.group(1)}-{m.group(2)}-{m.group(3)}",
+                    has_sidebar=_file_has_weekly_sidebar(fpath),
+                )
+
+    if current_date:
+        _add_date(current_date, has_sidebar=True)
+
+    return [by_date[k] for k in sorted(by_date.keys(), reverse=True)]
+
+
+def write_weekly_reports_index_js(root_dir: str, entries: list) -> str:
+    """Write reports/weekly_reports_index.js so all saved weekly reports share live sidebar links."""
+    import tempfile
+
+    reports_dir = os.path.join(root_dir, "reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    index_path = os.path.join(reports_dir, "weekly_reports_index.js")
+    payload = "window.WEEKLY_REPORTS_INDEX = " + json.dumps(entries, indent=2) + ";\n"
+    fd, tmp_path = tempfile.mkstemp(dir=reports_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, index_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return index_path
+
+
+def _render_weekly_sidebar_markup(entries: list, current_filename: str) -> str:
+    """Server-render Year -> Month -> Week/Date sidebar HTML for weekly reports."""
+    if not entries:
+        return ""
+
+    by_year = {}
+    active_year = None
+    active_month = None
+    for e in entries:
+        yr = e.get("year")
+        mo = e.get("month")
+        if not yr or not mo:
+            continue
+        yr_i, mo_i = int(yr), int(mo)
+        by_year.setdefault(yr_i, {}).setdefault(mo_i, []).append(e)
+        if current_filename and e.get("filename") == current_filename:
+            active_year = yr_i
+            active_month = mo_i
+
+    if not by_year:
+        return ""
+
+    sorted_years = sorted(by_year.keys(), reverse=True)
+    if active_year is None:
+        active_year = sorted_years[0]
+        active_month = max(by_year[active_year].keys())
+
+    parts = []
+    for yr in sorted_years:
+        yr_open = " open" if yr == active_year else ""
+        month_parts = []
+        for mo in sorted(by_year[yr].keys(), reverse=True):
+            items = sorted(by_year[yr][mo], key=lambda x: str(x.get("date") or ""), reverse=True)
+            month_name = items[0].get("month_name") or str(mo)
+            mo_open = " open" if (yr == active_year and mo == active_month) else ""
+            item_parts = []
+            for it in items:
+                label = html.escape(str(it.get("label") or it.get("date") or ""))
+                fname = str(it.get("filename") or "")
+                is_act = bool(current_filename and fname == current_filename)
+                if is_act:
+                    item_parts.append(
+                        '<span class="weekly-sidebar-item is-active" aria-current="page">'
+                        f'<span class="weekly-sidebar-label">{label}</span></span>'
+                    )
+                else:
+                    is_legacy = it.get("has_sidebar") is False
+                    new_tab_attrs = (
+                        ' target="_blank" rel="noopener noreferrer" title="Opens in a new tab"'
+                        if is_legacy
+                        else ""
+                    )
+                    ext_icon = (
+                        '<span class="weekly-ext-icon" aria-hidden="true">&#8599;</span>'
+                        if is_legacy
+                        else ""
+                    )
+                    item_parts.append(
+                        f'<a class="weekly-sidebar-item is-available" href="{html.escape(fname, quote=True)}"{new_tab_attrs}>'
+                        f'<span class="weekly-sidebar-label">{label}</span>{ext_icon}</a>'
+                    )
+            month_parts.append(
+                f'<details class="weekly-month-group"{mo_open}>'
+                f'<summary class="weekly-month-summary">'
+                f'<span class="weekly-month-name">{html.escape(month_name)}</span>'
+                f'<span class="weekly-month-meta"><span class="weekly-month-count">{len(items)}</span>'
+                f'<span class="weekly-chevron" aria-hidden="true"></span></span>'
+                '</summary>'
+                f'<div class="weekly-sidebar-list">{"".join(item_parts)}</div>'
+                "</details>"
+            )
+        parts.append(
+            f'<details class="weekly-year-group"{yr_open}>'
+            f'<summary class="weekly-year-summary"><span>{yr}</span>'
+            '<span class="weekly-chevron" aria-hidden="true"></span></summary>'
+            f'<div class="weekly-year-months">{"".join(month_parts)}</div>'
+            "</details>"
+        )
+    return "".join(parts)
+
+
+def generate_html_report(year_week: str, courses_data: list, default_designer: str = "all", available_reports=None):
     designers = sorted(list(set(c.get("designer", "Unknown") for c in courses_data if c.get("designer"))))
     report_date_iso = str(year_week)[:10]
     report_date_display = format_full_display_date(year_week) or str(year_week)
@@ -907,7 +1062,258 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     .diff-chunk { color: #4ec9b0; }
     .diff-context { color: #cccccc; }
     """
-    css += "\n" + visual_css
+    css += "\n" + visual_css + """
+    .weekly-shell {
+        max-width: 1428px;
+        margin: 0 auto;
+        padding: 28px clamp(18px, 4vw, 56px) 56px;
+        display: grid;
+        grid-template-columns: 252px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+    }
+    .weekly-main {
+        min-width: 0;
+    }
+    .weekly-main > .container {
+        padding: 0;
+        max-width: none;
+        margin: 0;
+    }
+    .weekly-sidebar {
+        position: sticky;
+        top: 78px;
+        max-height: calc(100vh - 96px);
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 transparent;
+        background: var(--audit-paper);
+        border: 1px solid var(--audit-border);
+        border-radius: 14px;
+        padding: 16px 14px 14px;
+        box-shadow: 0 12px 32px rgba(16, 42, 67, 0.07);
+    }
+    .weekly-sidebar::-webkit-scrollbar {
+        width: 5px;
+    }
+    .weekly-sidebar::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 999px;
+    }
+    .weekly-sidebar-header {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px 11px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--audit-border);
+        cursor: default;
+        user-select: none;
+    }
+    .weekly-sidebar-header::-webkit-details-marker {
+        display: none;
+    }
+    .weekly-sidebar-caret {
+        display: none;
+        font-size: 0.72rem;
+        color: var(--audit-muted);
+        transition: transform 0.18s ease;
+    }
+    .weekly-sidebar-panel[open] > .weekly-sidebar-header .weekly-sidebar-caret {
+        transform: rotate(180deg);
+    }
+    .weekly-sidebar-title {
+        margin: 0;
+        padding: 0;
+        border: none;
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--audit-navy);
+    }
+    .weekly-chevron {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-right: 1.8px solid var(--audit-muted);
+        border-bottom: 1.8px solid var(--audit-muted);
+        transform: rotate(-45deg);
+        transition: transform 0.18s ease, border-color 0.15s ease;
+        margin-right: 2px;
+        flex-shrink: 0;
+    }
+    .weekly-year-group[open] > .weekly-year-summary .weekly-chevron,
+    .weekly-month-group[open] > .weekly-month-summary .weekly-chevron {
+        transform: rotate(45deg);
+        border-color: var(--audit-teal);
+    }
+    .weekly-year-group {
+        margin-bottom: 8px;
+    }
+    .weekly-year-group:last-child {
+        margin-bottom: 0;
+    }
+    .weekly-year-summary {
+        cursor: pointer;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 9px;
+        border-radius: 9px;
+        font-size: 0.88rem;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+        color: var(--audit-navy);
+        background: #f8fafc;
+        border: 1px solid #e6edf5;
+        user-select: none;
+        transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .weekly-year-summary::-webkit-details-marker {
+        display: none;
+    }
+    .weekly-year-summary:hover {
+        background: #eef4f9;
+        border-color: #d5e0ec;
+    }
+    .weekly-year-months {
+        padding: 6px 0 2px 4px;
+    }
+    .weekly-month-group {
+        margin-bottom: 3px;
+    }
+    .weekly-month-summary {
+        cursor: pointer;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 8px;
+        font-size: 0.83rem;
+        font-weight: 700;
+        color: var(--audit-navy-2);
+        user-select: none;
+        transition: background 0.15s ease, color 0.15s ease;
+    }
+    .weekly-month-summary::-webkit-details-marker {
+        display: none;
+    }
+    .weekly-month-summary:hover {
+        background: #f1f5f9;
+        color: var(--audit-navy);
+    }
+    .weekly-month-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .weekly-month-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 20px;
+        height: 18px;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: #eef2f6;
+        color: var(--audit-muted);
+        font-size: 0.7rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+    }
+    .weekly-month-group[open] > .weekly-month-summary .weekly-month-count {
+        background: var(--audit-teal-soft);
+        color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin: 2px 0 6px 11px;
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid #e2e8f0;
+    }
+    .weekly-sidebar-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 11px;
+        border-radius: 8px;
+        font-size: 0.835rem;
+        font-weight: 600;
+        text-decoration: none;
+        color: var(--audit-ink);
+        border: 1px solid transparent;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+    }
+    .weekly-sidebar-item .weekly-sidebar-label {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .weekly-ext-icon {
+        font-size: 0.74rem;
+        color: var(--audit-muted);
+        opacity: 0.55;
+        flex-shrink: 0;
+        transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .weekly-sidebar-item.is-available:hover {
+        background: var(--audit-teal-soft);
+        border-color: rgba(15, 118, 110, 0.18);
+        color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-item.is-available:hover .weekly-ext-icon {
+        opacity: 1;
+        color: var(--audit-teal-deep);
+        transform: translate(1px, -1px);
+    }
+    .weekly-sidebar-item.is-active {
+        background: linear-gradient(135deg, var(--audit-teal) 0%, #0d6a63 100%);
+        color: #ffffff;
+        font-weight: 700;
+        box-shadow: 0 4px 12px rgba(15, 118, 110, 0.24);
+    }
+    @media (max-width: 960px) {
+        .weekly-shell {
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+        .weekly-sidebar {
+            position: static;
+            max-height: none;
+            padding: 12px 14px;
+        }
+        .weekly-sidebar-header {
+            cursor: pointer;
+            padding: 2px 4px;
+            margin-bottom: 0;
+        }
+        .weekly-sidebar-panel[open] > .weekly-sidebar-header {
+            margin-bottom: 8px;
+        }
+        .weekly-sidebar-caret {
+            display: inline-block;
+        }
+    }
+    @media print {
+        .weekly-sidebar {
+            display: none;
+        }
+        .weekly-shell {
+            display: block;
+            padding: 0;
+        }
+    }
+    """
     
     js = """
     function switchTab(tabId, el) {
@@ -1048,7 +1454,98 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         if (elParityEmpty) elParityEmpty.style.display = parityPairs ? 'none' : 'block';
     }
     
+    const EMBEDDED_WEEKLY_REPORTS = __EMBEDDED_WEEKLY_REPORTS__;
+    const CURRENT_WEEKLY_FILENAME = __CURRENT_WEEKLY_FILENAME__;
+
+    function escapeWeeklyHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderWeeklySidebar() {
+        const container = document.getElementById('weekly-sidebar-nav');
+        if (!container) return;
+        const externalList = Array.isArray(window.WEEKLY_REPORTS_INDEX) ? window.WEEKLY_REPORTS_INDEX : null;
+        const entries = (externalList && externalList.length) ? externalList : EMBEDDED_WEEKLY_REPORTS;
+        if (!Array.isArray(entries) || !entries.length) return;
+
+        const currentPageFile = decodeURIComponent((window.location.pathname || '').split('/').pop() || '') || CURRENT_WEEKLY_FILENAME;
+        const byYear = {};
+        let activeYear = null;
+        let activeMonth = null;
+
+        entries.forEach(e => {
+            if (!e || !e.year || !e.month) return;
+            const yr = parseInt(e.year, 10);
+            const mo = parseInt(e.month, 10);
+            if (!byYear[yr]) byYear[yr] = {};
+            if (!byYear[yr][mo]) byYear[yr][mo] = [];
+            byYear[yr][mo].push(e);
+            if (currentPageFile && e.filename === currentPageFile) {
+                activeYear = yr;
+                activeMonth = mo;
+            }
+        });
+
+        const sortedYears = Object.keys(byYear).map(Number).sort((a, b) => b - a);
+        if (!sortedYears.length) return;
+        if (activeYear === null) {
+            activeYear = sortedYears[0];
+            activeMonth = Math.max(...Object.keys(byYear[activeYear]).map(Number));
+        }
+
+        let htmlOut = '';
+        sortedYears.forEach(yr => {
+            const yrOpen = (yr === activeYear) ? ' open' : '';
+            const sortedMonths = Object.keys(byYear[yr]).map(Number).sort((a, b) => b - a);
+            let monthsHtml = '';
+            sortedMonths.forEach(mo => {
+                const items = byYear[yr][mo].slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+                const monthName = (items[0] && items[0].month_name) || String(mo);
+                const moOpen = (yr === activeYear && mo === activeMonth) ? ' open' : '';
+                const itemsHtml = items.map(it => {
+                    const label = escapeWeeklyHtml(it.label || it.date || '');
+                    const fname = String(it.filename || '');
+                    const isAct = (currentPageFile && fname === currentPageFile);
+                    if (isAct) {
+                        return `<span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">${label}</span></span>`;
+                    }
+                    const isLegacy = (it.has_sidebar === false);
+                    const newTabAttrs = isLegacy
+                        ? ' target="_blank" rel="noopener noreferrer" title="Opens in a new tab"'
+                        : '';
+                    const extIcon = isLegacy
+                        ? '<span class="weekly-ext-icon" aria-hidden="true">&#8599;</span>'
+                        : '';
+                    return `<a class="weekly-sidebar-item is-available" href="${escapeWeeklyHtml(fname)}"${newTabAttrs}><span class="weekly-sidebar-label">${label}</span>${extIcon}</a>`;
+                }).join('');
+                monthsHtml += `<details class="weekly-month-group"${moOpen}><summary class="weekly-month-summary"><span class="weekly-month-name">${escapeWeeklyHtml(monthName)}</span><span class="weekly-month-meta"><span class="weekly-month-count">${items.length}</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list">${itemsHtml}</div></details>`;
+            });
+            htmlOut += `<details class="weekly-year-group"${yrOpen}><summary class="weekly-year-summary"><span>${yr}</span><span class="weekly-chevron" aria-hidden="true"></span></summary><div class="weekly-year-months">${monthsHtml}</div></details>`;
+        });
+        container.innerHTML = htmlOut;
+    }
+
+    function syncWeeklySidebarResponsiveState() {
+        const panel = document.getElementById('weekly-sidebar-panel');
+        if (!panel || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 960px)');
+        panel.open = !mq.matches;
+        const onChange = (e) => { panel.open = !e.matches; };
+        if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', onChange);
+        } else if (typeof mq.addListener === 'function') {
+            mq.addListener(onChange);
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        syncWeeklySidebarResponsiveState();
+        renderWeeklySidebar();
         const dFilter = document.getElementById('designerFilter');
         if (dFilter) {
             dFilter.value = '{default_designer}';
@@ -1253,7 +1750,50 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">Language Parity Audit</button>'
     parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
     
-    js = js.replace('{default_designer}', default_designer)
+    weekly_sidebar_entries = list(available_reports) if available_reports else []
+    current_weekly_filename = f"report_{report_date_iso}.html"
+    weekly_sidebar_initial_html = (
+        _render_weekly_sidebar_markup(weekly_sidebar_entries, current_weekly_filename)
+        if weekly_sidebar_entries
+        else ""
+    )
+
+    js = (
+        js.replace('{default_designer}', default_designer)
+          .replace('__EMBEDDED_WEEKLY_REPORTS__', json.dumps(weekly_sidebar_entries))
+          .replace('__CURRENT_WEEKLY_FILENAME__', json.dumps(current_weekly_filename))
+    )
+
+    main_tabs_html = f"""<div class="container">
+        <div id="dashboard" class="tab-content active">
+            {dashboard_html}
+        </div>
+        <div id="logs-course" class="tab-content">
+            {logs_course_html}
+        </div>
+        {parity_tab_panel}
+    </div>"""
+
+    if weekly_sidebar_entries:
+        body_content_html = f"""    <div class="weekly-shell">
+        <aside class="weekly-sidebar" aria-label="Weekly Reports History">
+            <details id="weekly-sidebar-panel" class="weekly-sidebar-panel" open>
+                <summary class="weekly-sidebar-header">
+                    <span class="weekly-sidebar-title">Reports History</span>
+                    <span class="weekly-sidebar-caret" aria-hidden="true">&#9660;</span>
+                </summary>
+                <nav id="weekly-sidebar-nav" aria-label="Weekly reports by year and month">
+                    {weekly_sidebar_initial_html}
+                </nav>
+            </details>
+        </aside>
+        <main class="weekly-main">
+            {main_tabs_html}
+        </main>
+    </div>
+    <script src="weekly_reports_index.js"></script>"""
+    else:
+        body_content_html = f"    {main_tabs_html}"
 
     report_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1296,15 +1836,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
             </div>
         </div>
     </nav>
-    <div class="container">
-        <div id="dashboard" class="tab-content active">
-            {dashboard_html}
-        </div>
-        <div id="logs-course" class="tab-content">
-            {logs_course_html}
-        </div>
-        {parity_tab_panel}
-    </div>
+{body_content_html}
     <script>{js}</script>
     <footer class="audit-footer">Generated from the {html.escape(report_date_display)} Canvas course comparison report.</footer>
 </body>
