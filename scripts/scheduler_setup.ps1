@@ -1,6 +1,8 @@
 # Registers the Windows Scheduled Task to run Canvas Course Change Log Automator
 # Triggers on both user logon and workstation unlock.
-# run_hidden.vbs ensures it only executes on Mondays and only once per week.
+# run_hidden.vbs enforces only two automated schedules:
+#   1. Weekly: first login/unlock on Mondays.
+#   2. By term: first login/unlock during Week 1 of each scheduled term.
 
 $taskName = "CanvasCourseChangeLogAutomator"
 $projectDir = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath "..")).Path
@@ -10,7 +12,7 @@ $taskService = New-Object -ComObject Schedule.Service
 $taskService.Connect()
 $rootFolder = $taskService.GetFolder("\")
 $taskDef = $taskService.NewTask(0)
-$taskDef.RegistrationInfo.Description = "Runs Canvas Course Change Log Automator on first login or unlock on Mondays."
+$taskDef.RegistrationInfo.Description = "Runs Canvas Course Change Log Automator weekly (Monday first login/unlock) and by term (Week 1 first login/unlock)."
 $taskDef.Principal.UserId = "$env:USERDOMAIN\$env:USERNAME"
 $taskDef.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
 

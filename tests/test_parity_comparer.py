@@ -692,6 +692,59 @@ class ParityComparerTests(unittest.TestCase):
             self.assertEqual(report.stats["high_findings"], 1)
             self.assertEqual(report.page_rows[0]["category"], "rubric")
             self.assertEqual(report.page_rows[0]["status"], "drift")
+            # Untagged rubric is still captured in items_without_translation_id
+            self.assertEqual(len(report.items_without_translation_id), 1)
+            self.assertEqual(report.items_without_translation_id[0]["category"], "rubric")
+            self.assertEqual(report.items_without_translation_id[0]["language"], "EN")
+            self.assertEqual(report.items_without_translation_id[0]["title"], "Untagged Rubric")
+
+    def test_items_without_translation_id_collects_all_canvas_item_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            for root in (en, pt):
+                os.makedirs(os.path.join(root, "wiki_content"))
+                os.makedirs(os.path.join(root, "course_settings"))
+                os.makedirs(os.path.join(root, "non_cc_assessments"))
+
+            # EN: tagged page + untagged syllabus, discussion, assignment, rubric
+            with open(os.path.join(en, "wiki_content", "tagged.html"), "w", encoding="utf-8") as f:
+                f.write("<html><head><title>Tagged Page</title></head><body><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(en, "course_settings", "syllabus.html"), "w", encoding="utf-8") as f:
+                f.write("<html><head><title>Syllabus</title></head><body><p>No ID here</p></body></html>")
+            with open(os.path.join(en, "disc1.xml"), "w", encoding="utf-8") as f:
+                f.write("<topic><title>Intro Discussion</title><text>Hello</text></topic>")
+            os.makedirs(os.path.join(en, "asg1"))
+            with open(os.path.join(en, "asg1", "assignment_settings.xml"), "w", encoding="utf-8") as f:
+                f.write("<assignment><title>Untagged Assignment</title></assignment>")
+            with open(os.path.join(en, "course_settings", "rubrics.xml"), "w", encoding="utf-8") as f:
+                f.write('<rubrics><rubric identifier="r1"><title>Untagged EN Rubric</title><criteria/></rubric></rubrics>')
+
+            # PT: untagged page, quiz, question bank
+            with open(os.path.join(pt, "wiki_content", "extra.html"), "w", encoding="utf-8") as f:
+                f.write("<html><head><title>Página Sem ID</title></head><body><p>Sem ID</p></body></html>")
+            os.makedirs(os.path.join(pt, "quiz1"))
+            with open(os.path.join(pt, "quiz1", "assessment_meta.xml"), "w", encoding="utf-8") as f:
+                f.write("<quiz><title>Questionário Sem ID</title><description></description></quiz>")
+            with open(os.path.join(pt, "non_cc_assessments", "bank1.xml.qti"), "w", encoding="utf-8") as f:
+                f.write("<questestinterop><objectbank ident='b1'><qtimetadata><qtimetadatafield><fieldlabel>bank_title</fieldlabel><fieldentry>Banco Sem ID</fieldentry></qtimetadatafield></qtimetadata></objectbank></questestinterop>")
+
+            report = compare_snapshots("TEST101", en, "TEST101-PT", pt, use_ai=False)
+            compact = parity_report_to_compact(report)
+            by_pair = {(i["language"], i["category"], i["title"]) for i in compact["items_without_translation_id"]}
+            self.assertEqual(
+                by_pair,
+                {
+                    ("EN", "syllabus", "Syllabus"),
+                    ("EN", "discussion", "Intro Discussion"),
+                    ("EN", "assignment", "Untagged Assignment"),
+                    ("EN", "rubric", "Untagged EN Rubric"),
+                    ("PT", "page", "Página Sem ID"),
+                    ("PT", "quiz", "Questionário Sem ID"),
+                    ("PT", "question_bank", "Banco Sem ID"),
+                },
+            )
+            self.assertEqual(compact["stats"]["items_without_translation_id"], 7)
 
 
 if __name__ == "__main__":

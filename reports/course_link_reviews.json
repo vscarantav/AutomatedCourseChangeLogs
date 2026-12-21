@@ -1,0 +1,167 @@
+{
+  "ACCTG180-PT": {
+    "reason": "Dev",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/41304"
+  },
+  "BUS115-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS301-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS321-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS374-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS375-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS380": {
+    "reason": "Archived",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/366"
+  },
+  "BUS380-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "BUS410-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE212-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE270-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE300-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE325-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE340-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE341-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE370-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "CSE499-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "FCS160-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "FIN300-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "FIN301-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "GE103": {
+    "reason": "Archived",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/377"
+  },
+  "GESCI110-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "HUM110-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "MATH108X-PT": {
+    "reason": "Archived",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/8979"
+  },
+  "MKT351-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "PEACE101-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "PUBH132": {
+    "reason": "Archived",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/54323"
+  },
+  "PUBH132-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "PUBH480": {
+    "reason": "Archived",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/510"
+  },
+  "SCM361-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "WDD330-PT": {
+    "reason": "Dev",
+    "account": 1,
+    "url": "https://byupw.instructure.com/courses/59546"
+  },
+  "WDD430-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  },
+  "WRIT101-PT": {
+    "reason": "No saved URL",
+    "account": "self",
+    "url": ""
+  }
+}

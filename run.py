@@ -178,7 +178,6 @@ if __name__ == '__main__':
     report_file = os.path.join(root_dir, 'reports', f"report_{report_date}.html")
 
     if os.path.exists(report_file) and not args.force:
-        open_pending_review()
         print(f"Weekly report for {report_date} already exists at:\n  {report_file}")
         print("Skipping execution to avoid duplicate processing and duplicate emails.")
         print("To force a re-run, run: python run.py --force")

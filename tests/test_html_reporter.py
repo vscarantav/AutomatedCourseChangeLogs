@@ -8,7 +8,7 @@ SRC_DIR = os.path.join(ROOT_DIR, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from html_reporter import generate_html_report
+from html_reporter import generate_html_report, generate_standalone_parity_html_report
 
 
 def make_course(course_url, course_name="TEST101", impact=None, has_changes=False):
@@ -176,15 +176,21 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("switchTab('parity-tab', this)", report)
         self.assertIn('id="parity-tab"', report)
         parity_section = report.split('id="parity-tab"')[1]
-        self.assertIn("MATH108X &rarr; MATH108X-PT", parity_section)
+        self.assertIn('<span class="course-name">MATH108X</span>', parity_section)
+        self.assertNotIn("MATH108X &rarr; MATH108X-PT", parity_section)
         self.assertNotIn("(Test Designer)", parity_section)
         self.assertNotIn("View in Detailed Changes", parity_section)
-        self.assertIn("MATH108X-PG-002", parity_section)
+        self.assertIn("As of September 8, 2026", parity_section)
+        self.assertNotIn("English (EN) is canonical", parity_section)
+        self.assertNotIn("parity-summary-grid", parity_section)
+        self.assertNotIn('id="metric-parity-pairs"', parity_section)
+        self.assertNotIn('id="metric-parity-aligned"', parity_section)
         self.assertIn("Excel Tips", parity_section)
-        self.assertIn("TranslationID", parity_section)
-        self.assertIn("Page-by-Page Comparison (2 pages)", parity_section)
-        self.assertIn("id=\"metric-parity-pairs\"", parity_section)
-        self.assertIn("id=\"metric-parity-aligned\"", parity_section)
+        self.assertIn("Missing in Portuguese", parity_section)
+        self.assertIn("Extra in Portuguese", parity_section)
+        self.assertIn("Different Content", parity_section)
+        self.assertIn('<details class="parity-aligned-section">', parity_section)
+        self.assertNotIn('<details class="parity-aligned-section" open>', parity_section)
         # Ensure parity details do not bleed into Detailed Changes tab
         logs_section = report.split('id="logs-course"')[1].split('id="parity-tab"')[0]
         self.assertNotIn("EN/PT Parity", logs_section)
@@ -207,7 +213,7 @@ class HtmlReporterTests(unittest.TestCase):
         }
         report = generate_html_report("2026-09-08", [course])
         parity_section = report.split('id="parity-tab"')[1]
-        self.assertNotIn("LEGACY101 &rarr; LEGACY101-PT", parity_section)
+        self.assertNotIn('<span class="course-name">LEGACY101</span>', parity_section)
         self.assertIn("No EN/PT course pairs with TranslationIDs", parity_section)
 
     def test_report_renders_gemini_localization_qa_table(self):
@@ -292,8 +298,152 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("2026 Block 6", parity_section)
         self.assertIn("parity-disc-missing", parity_section)
         self.assertIn("Comparison complete: The Portuguese translation perfectly matches the English canon.", parity_section)
+        self.assertIn("As of November 30, 2026", parity_section)
+        self.assertNotIn("parity-summary-grid", parity_section)
+        self.assertIn("Missing in Portuguese", parity_section)
+        self.assertIn("Extra in Portuguese", parity_section)
+        self.assertIn("Different Content", parity_section)
+        self.assertIn('<details class="parity-aligned-section">', parity_section)
+        # Verify section ordering: Missing in Portuguese -> Extra in Portuguese -> Different Content -> Aligned
+        pos_missing = parity_section.find("Missing in Portuguese")
+        pos_extra = parity_section.find("Extra in Portuguese")
+        pos_diff = parity_section.find("Different Content")
+        pos_aligned = parity_section.find('class="parity-aligned-section"')
+        self.assertTrue(pos_missing < pos_extra < pos_diff < pos_aligned)
         self.assertNotIn("parity-stats-strip", parity_section)
         self.assertNotIn("class=\"parity-block\"", parity_section)
+
+    def test_standalone_parity_report_groups_all_canvas_item_types_and_removes_metric_cards(self):
+        parity = {
+            "en_code": "ACCTG180",
+            "pt_code": "ACCTG180-PT",
+            "matching_mode": "mixed",
+            "ai_qa_enabled": True,
+            "stats": {"actionable_findings": 3, "high_findings": 1, "medium_findings": 2},
+            "highlights": [
+                {
+                    "severity": "medium",
+                    "category": "quizzes",
+                    "translation_id": "",
+                    "en_title": "",
+                    "pt_title": "Questionário Extra",
+                    "message": "PT quiz/assessment has no EN match.",
+                },
+            ],
+            "page_rows": [
+                {
+                    "category": "discussion",
+                    "translation_id": "ACCTG180-DI-001",
+                    "en_title": "Welcome Discussion",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                },
+                {
+                    "category": "page",
+                    "translation_id": "",
+                    "en_title": "",
+                    "pt_title": "S01 Vocabulário",
+                    "status": "extra_pt",
+                    "detail": "PT page has no EN counterpart.",
+                },
+                {
+                    "category": "rubric",
+                    "translation_id": "ACCTG180-RU-001",
+                    "en_title": "Case Study Rubric",
+                    "pt_title": "Rubrica Estudo de Caso",
+                    "status": "drift",
+                    "detail": "1 discrepancy",
+                    "discrepancies": [{
+                        "location": "Criterion 1",
+                        "english": "10 pts",
+                        "portuguese": "5 pts",
+                        "discrepancy_type": "Different Content",
+                        "description": "Point values differ.",
+                    }],
+                },
+                {
+                    "category": "assignment",
+                    "translation_id": "ACCTG180-AS-001",
+                    "en_title": "W01 Assignment",
+                    "pt_title": "S01 Tarefa",
+                    "status": "aligned",
+                    "detail": "Aligned",
+                    "discrepancies": [],
+                },
+            ],
+            "items_without_translation_id": [
+                {
+                    "category": "syllabus",
+                    "language": "EN",
+                    "title": "Course Syllabus",
+                    "url": "https://byupw.instructure.com/courses/21537/assignments/syllabus",
+                },
+                {
+                    "category": "question_bank",
+                    "language": "PT",
+                    "title": "Banco Extra Sem ID",
+                    "url": "https://byupw.instructure.com/courses/41304/question_banks",
+                },
+            ],
+        }
+        report = generate_standalone_parity_html_report(
+            "2026-12-18",
+            parity,
+            designer="Ashley S.",
+            en_url="https://byupw.instructure.com/courses/21537",
+            pt_url="https://byupw.instructure.com/courses/41304",
+        )
+        body = report.split("<body>", 1)[1]
+        self.assertIn("As of December 18, 2026", body)
+        self.assertNotIn("English (EN) is canonical", body)
+        self.assertNotIn("Mixed ID / Fallback", body)
+        self.assertNotIn("parity-summary-grid", body)
+        self.assertNotIn("Matched Items AI-Audited", body)
+        self.assertIn("Welcome Discussion", body)
+        self.assertIn("Questionário Extra", body)
+        self.assertIn("S01 Vocabulário", body)
+        self.assertIn("Case Study Rubric", body)
+        self.assertIn("W01 Assignment", body)
+        self.assertIn("Course Syllabus", body)
+        self.assertIn("Banco Extra Sem ID", body)
+        self.assertIn("<span class='parity-cat-chip'>Discussion</span>", body)
+        self.assertIn("<span class='parity-cat-chip'>Quiz</span>", body)
+        self.assertIn("<span class='parity-cat-chip'>Rubric</span>", body)
+        self.assertIn("<span class='parity-cat-chip'>Assignment</span>", body)
+        self.assertIn("<span class='parity-cat-chip'>Syllabus</span>", body)
+        self.assertIn("<span class='parity-cat-chip'>Question Bank</span>", body)
+        self.assertIn('<details class="parity-section-group parity-section-missing">', body)
+        self.assertIn('<details class="parity-section-group parity-section-extra">', body)
+        self.assertIn('<details class="parity-section-group parity-section-diff">', body)
+        self.assertIn('<details class="parity-section-group parity-section-no-tid">', body)
+        self.assertIn("Without Translation ID", body)
+        self.assertIn('<span class="course-name">ACCTG180</span>', body)
+        self.assertNotIn("ACCTG180 &rarr; ACCTG180-PT", body)
+        self.assertIn('<details class="parity-aligned-section">', body)
+
+        # Multi-course standalone report renders a card for each course
+        bus_parity = {
+            "en_code": "BUS105",
+            "pt_code": "BUS105-PT",
+            "matching_mode": "mixed",
+            "ai_qa_enabled": True,
+            "stats": {"actionable_findings": 0, "high_findings": 0, "medium_findings": 0},
+            "highlights": [],
+            "page_rows": [],
+            "items_without_translation_id": [],
+        }
+        combined = generate_standalone_parity_html_report(
+            "2026-12-18",
+            [
+                {"parity": parity, "designer": "Ashley S."},
+                {"parity": bus_parity, "designer": "Ashley S."},
+            ],
+        )
+        combined_body = combined.split("<body>", 1)[1]
+        self.assertIn('<span class="course-name">ACCTG180</span>', combined_body)
+        self.assertIn('<span class="course-name">BUS105</span>', combined_body)
+        self.assertIn("As of December 18, 2026", combined_body)
 
     def test_raw_logs_by_course_sorts_by_impact(self):
         courses = [

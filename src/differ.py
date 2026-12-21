@@ -30,6 +30,293 @@ XML_TITLE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# TranslationID tracking markers injected across Canvas items (pages, quizzes,
+# assignments, announcements, discussions, rubrics, question banks, and files).
+# All of these are localization tracking metadata and should be ignored in change logs.
+TRANSLATION_ID_TEXT_RE = re.compile(
+    r"(?:\s*[—–-]\s*|\s+)?"
+    r"(?:\(\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*\s*\)"
+    r"|\[\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*\s*\]"
+    r"|TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*)",
+    re.IGNORECASE,
+)
+
+TRANSLATION_ID_RAW_P_RE = re.compile(
+    r"<p(?:\s[^<>]{0,200})?>"
+    r"(?:\s*<(?:span|strong|em|b|i|small)\b[^<>]{0,120}>){0,3}"
+    r"\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*"
+    r"\s*(?:</(?:span|strong|em|b|i|small)>\s*){0,3}</p>",
+    re.IGNORECASE,
+)
+
+TRANSLATION_ID_ESC_P_RE = re.compile(
+    r"&lt;p(?:\s[^<>\n]{0,200})?&gt;"
+    r"(?:\s*&lt;(?:span|strong|em|b|i|small)\b[^<>\n]{0,120}&gt;){0,3}"
+    r"\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*"
+    r"\s*(?:&lt;/(?:span|strong|em|b|i|small)&gt;\s*){0,3}&lt;/p&gt;",
+    re.IGNORECASE,
+)
+
+XML_ESCAPED_HTML_BODY_RE = re.compile(
+    r"(<(description|text|mattext)\b[^>]*>)([^<]*)(</\2>)",
+    re.IGNORECASE,
+)
+
+TRANSLATION_ID_ESC_OPEN_DIV_RE = re.compile(
+    r"^(\s*)&lt;div\s+id=(?:\"|'|&quot;)TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*(?:\"|'|&quot;)\s*&gt;",
+    re.IGNORECASE,
+)
+
+TRANSLATION_ID_ESC_CLOSE_DIV_RE = re.compile(
+    r"&lt;/div&gt;(\s*)$",
+    re.IGNORECASE,
+)
+
+TRANSLATION_ID_RAW_WRAPPER_DIV_RE = re.compile(
+    r"^<div\s+id=(?:\"|')TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*(?:\"|')\s*>(.*?)</div>$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+TRANSLATION_ID_ATTR_RE = re.compile(
+    r'\s+(?:id=(?:"|\'|&quot;)TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*(?:"|\'|&quot;)'
+    r'|data-translation-?id=(?:"[^"]*"|\'[^\']*\'|&quot;[^&]*?&quot;))',
+    re.IGNORECASE,
+)
+
+FILE_TRANSLATION_ID_TAG_RE = re.compile(
+    r"(?:\s|%20)*(?:\[|%5B)[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z]{2})?-(?:FI|PG|QZ|AS|RU|QB|SY|AN|DI)-\d{2,}(?:\]|%5D)",
+    re.IGNORECASE,
+)
+
+# Canvas API re-serializes links/images with internal endpoint metadata when items
+# are saved via the API (such as during TranslationID tagging).
+CANVAS_API_ATTR_RE = re.compile(
+    r'\s+data-api-(?:endpoint|returntype)=(?:"[^"]*"|\'[^\']*\'|&quot;[^&]*?&quot;)',
+    re.IGNORECASE,
+)
+
+
+def _strip_file_translation_id(text: str) -> str:
+    """Strip bracketed TranslationID filename tags such as ' [ACCTG180-FI-001]'."""
+    if not text or ("[" not in text and "%5b" not in text.lower()):
+        return text
+    return FILE_TRANSLATION_ID_TAG_RE.sub("", text)
+
+
+def _unwrap_escaped_translation_div(match: re.Match) -> str:
+    open_tag, _, body, close_tag = match.groups()
+    if "translationid" not in body.lower():
+        return match.group(0)
+    m_open = TRANSLATION_ID_ESC_OPEN_DIV_RE.match(body)
+    m_close = TRANSLATION_ID_ESC_CLOSE_DIV_RE.search(body) if m_open else None
+    if m_open and m_close and m_open.end() <= m_close.start():
+        inner = m_open.group(1) + body[m_open.end():m_close.start()] + m_close.group(1)
+        return f"{open_tag}{inner}{close_tag}"
+    return match.group(0)
+
+
+def _strip_translation_id_artifacts(text: str) -> str:
+    """
+    Remove TranslationID tracking markers, wrapper <div id="TranslationID:..."> tags,
+    <p>TranslationID: ...</p> blocks, bracketed file TranslationID suffixes, and
+    Canvas API save-side-effect attributes while keeping all real content intact.
+    """
+    if not text:
+        return text
+    cleaned = text
+    lower = cleaned.lower()
+    if "translationid" in lower or "data-translation" in lower:
+        cleaned = TRANSLATION_ID_ESC_P_RE.sub("", cleaned)
+        cleaned = TRANSLATION_ID_RAW_P_RE.sub("", cleaned)
+        if "&lt;div" in cleaned.lower():
+            cleaned = XML_ESCAPED_HTML_BODY_RE.sub(_unwrap_escaped_translation_div, cleaned)
+        if cleaned.lstrip().lower().startswith("<div "):
+            cleaned = TRANSLATION_ID_RAW_WRAPPER_DIV_RE.sub(r"\1", cleaned)
+        cleaned = TRANSLATION_ID_ATTR_RE.sub("", cleaned)
+        cleaned = TRANSLATION_ID_TEXT_RE.sub("", cleaned)
+    if "data-api-" in lower:
+        cleaned = CANVAS_API_ATTR_RE.sub("", cleaned)
+    if "[" in cleaned or "%5b" in cleaned.lower():
+        cleaned = FILE_TRANSLATION_ID_TAG_RE.sub("", cleaned)
+    return cleaned
+
+
+def _manifest_webcontent_hrefs(snapshot_dir: str) -> dict:
+    """Return {identifier: normalized_href} for resources declared in imsmanifest.xml."""
+    manifest_path = os.path.join(snapshot_dir, "imsmanifest.xml")
+    if not snapshot_dir or not os.path.isfile(manifest_path):
+        return {}
+    try:
+        root = ET.parse(manifest_path).getroot()
+    except (ET.ParseError, OSError):
+        return {}
+    hrefs = {}
+    for el in root.iter():
+        if _xml_local_tag(el.tag) != "resource":
+            continue
+        ident = el.get("identifier") or ""
+        if not ident:
+            continue
+        href = el.get("href") or ""
+        if not href:
+            for child in el:
+                if _xml_local_tag(child.tag) == "file" and child.get("href"):
+                    href = child.get("href")
+                    break
+        if href:
+            hrefs[ident] = href.replace("\\", "/")
+    return hrefs
+
+
+def _normalize_files_meta_lines(snapshot_dir: str, file_path: str) -> list:
+    """
+    Normalize course_settings/files_meta.xml so adding/updating file TranslationID
+    tags (which causes Canvas to emit <display_name> or new default <file> blocks)
+    does not create spurious diffs, while preserving real visibility/lock/category
+    or non-TranslationID display-name changes.
+    """
+    try:
+        root = ET.parse(file_path).getroot()
+    except (ET.ParseError, OSError):
+        return _get_xml_text_content(file_path)
+
+    manifest_hrefs = _manifest_webcontent_hrefs(snapshot_dir)
+    manifest_basenames = {
+        ident: _strip_file_translation_id(os.path.basename(href)).strip()
+        for ident, href in manifest_hrefs.items()
+    }
+
+    for el in root.iter():
+        tag = _xml_local_tag(el.tag)
+        if tag == "folders":
+            folders = list(el)
+            folders.sort(key=lambda f: f.get("path") or "")
+            el[:] = folders
+        elif tag == "files":
+            kept_files = []
+            for file_el in list(el):
+                if _xml_local_tag(file_el.tag) != "file":
+                    kept_files.append(file_el)
+                    continue
+                ident = file_el.get("identifier") or ""
+                expected_base = manifest_basenames.get(ident, "")
+                for child in list(file_el):
+                    if _xml_local_tag(child.tag) == "display_name":
+                        norm_name = _strip_translation_id_artifacts((child.text or "").strip()).strip()
+                        if expected_base and norm_name == expected_base:
+                            file_el.remove(child)
+                        else:
+                            child.text = norm_name
+                # Drop <file> blocks that only hold Canvas default uncategorized metadata
+                # (Canvas starts emitting these solely because a file got a TranslationID rename).
+                meaningful_children = [
+                    child for child in file_el
+                    if not (
+                        _xml_local_tag(child.tag) == "category"
+                        and (child.text or "").strip().lower() == "uncategorized"
+                    )
+                ]
+                if meaningful_children:
+                    kept_files.append(file_el)
+            kept_files.sort(key=lambda f: f.get("identifier") or "")
+            el[:] = kept_files
+
+    serialized = ET.tostring(root, encoding="unicode")
+    serialized = re.sub(r">\s*<", ">\n<", serialized)
+    return [line.strip() for line in serialized.splitlines() if line.strip()]
+
+
+def _find_translation_id_renamed_files(old_dir: str, new_dir: str):
+    """
+    Detect files that only differ in filename because a file TranslationID tag
+    (e.g. ' [ACCTG180-FI-001]') was added, changed, or removed.
+
+    Returns:
+      - ignored_old: set of normalized relative paths in old_dir to suppress from Deleted
+      - ignored_new: set of normalized relative paths in new_dir to suppress from Added
+      - renamed_modified: list of (old_rel, new_rel) pairs whose contents also changed
+    """
+    def _walk_files(base_dir: str) -> set:
+        found = set()
+        for walk_root, _, files in os.walk(base_dir):
+            for fname in files:
+                rel = os.path.relpath(os.path.join(walk_root, fname), base_dir).replace("\\", "/")
+                found.add(rel)
+        return found
+
+    old_files = _walk_files(old_dir)
+    new_files = _walk_files(new_dir)
+    only_old = old_files - new_files
+    only_new = new_files - old_files
+
+    ignored_old = set()
+    ignored_new = set()
+    renamed_modified = []
+
+    if not only_old and not only_new:
+        return ignored_old, ignored_new, renamed_modified
+
+    # 1) Handle case-colliding manifest entries (e.g. Gateway.png & gateway.png on Windows)
+    # where the same resource identifiers existed in both manifests and only gained
+    # file TranslationID suffixes.
+    old_manifest = _manifest_webcontent_hrefs(old_dir)
+    new_manifest = _manifest_webcontent_hrefs(new_dir)
+    old_manifest_by_fold = {}
+    for ident, href in old_manifest.items():
+        fold = _strip_file_translation_id(href).casefold()
+        old_manifest_by_fold.setdefault(fold, []).append((ident, href))
+
+    only_old_by_fold = {}
+    for rel in only_old:
+        only_old_by_fold.setdefault(_strip_file_translation_id(rel).casefold(), []).append(rel)
+
+    for ident, new_href in new_manifest.items():
+        if new_href not in only_new or ident not in old_manifest:
+            continue
+        old_href = old_manifest[ident]
+        if old_href == new_href:
+            continue
+        norm_old = _strip_file_translation_id(old_href)
+        norm_new = _strip_file_translation_id(new_href)
+        if norm_old != norm_new:
+            continue
+        fold_key = norm_old.casefold()
+        colliding_old_entries = old_manifest_by_fold.get(fold_key, [])
+        if len(colliding_old_entries) > 1:
+            # All case-colliding twins share the same Windows disk path in old_dir.
+            ignored_new.add(new_href)
+            for old_rel in only_old_by_fold.get(fold_key, []):
+                ignored_old.add(old_rel)
+
+    # 2) Standard 1-to-1 TranslationID filename renames
+    rem_old = sorted(only_old - ignored_old)
+    rem_new = sorted(only_new - ignored_new)
+    old_by_norm = {}
+    for rel in rem_old:
+        old_by_norm.setdefault(_strip_file_translation_id(rel), []).append(rel)
+    new_by_norm = {}
+    for rel in rem_new:
+        new_by_norm.setdefault(_strip_file_translation_id(rel), []).append(rel)
+
+    for norm_key in sorted(set(old_by_norm) & set(new_by_norm)):
+        old_list = old_by_norm[norm_key]
+        new_list = new_by_norm[norm_key]
+        if len(old_list) == 1 and len(new_list) == 1:
+            o_rel, n_rel = old_list[0], new_list[0]
+            if o_rel == n_rel:
+                continue
+            o_full = os.path.join(old_dir, o_rel)
+            n_full = os.path.join(new_dir, n_rel)
+            ignored_old.add(o_rel)
+            ignored_new.add(n_rel)
+            try:
+                if not filecmp.cmp(o_full, n_full, shallow=False):
+                    renamed_modified.append((o_rel, n_rel))
+            except OSError:
+                renamed_modified.append((o_rel, n_rel))
+
+    return ignored_old, ignored_new, renamed_modified
+
 SYSTEM_FILE_TITLES = {
     "imsmanifest.xml": "Modules Page",
     "course_settings/module_meta.xml": "Modules Layout",
@@ -324,11 +611,15 @@ def _extract_display_title(target_path: str, fallback_title: str) -> str:
             return html_lib.unescape(m_title.group(1).strip())
         return None
 
+    def _clean_found_title(raw_title: str) -> str:
+        cleaned = _strip_translation_id_artifacts(raw_title).strip()
+        return cleaned or raw_title
+
     try:
         with open(target_path, "r", encoding="utf-8", errors="ignore") as f:
             found = _title_from_text(f.read(65536))
             if found:
-                return found
+                return _clean_found_title(found)
     except OSError:
         pass
 
@@ -347,7 +638,7 @@ def _extract_display_title(target_path: str, fallback_title: str) -> str:
                 with open(sib, "r", encoding="utf-8", errors="ignore") as f:
                     found = _title_from_text(f.read(65536))
                     if found:
-                        return found
+                        return _clean_found_title(found)
             except OSError:
                 pass
 
@@ -405,17 +696,18 @@ def _get_xml_text_content(file_path):
     """Parses XML/HTML and returns text. HTML is stripped of tags, XML retains tags for schema readability."""
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
+            content = _strip_translation_id_artifacts(f.read())
             if file_path.endswith('.xml'):
                 # Return raw lines but stripped of whitespace
-                return [line.strip() for line in f.readlines() if line.strip()]
+                return [line.strip() for line in content.splitlines() if line.strip()]
             else:
-                soup = BeautifulSoup(f.read(), 'html.parser')
+                soup = BeautifulSoup(content, 'html.parser')
                 for script in soup(["script", "style"]):
                     script.extract()
                 return soup.get_text(separator='\n').splitlines()
     except Exception:
         with open(file_path, 'r', encoding='utf-8') as f:
-            return f.readlines()
+            return _strip_translation_id_artifacts(f.read()).splitlines()
 
 def get_semantic_labels(diff_lines):
     """Parses diff lines to assign semantic labels."""
@@ -478,10 +770,10 @@ def generate_diff_data(
 
     def _ext_signature(rec):
         return (
-            rec.get("title") or "",
-            rec.get("url") or "",
+            _strip_translation_id_artifacts(rec.get("title") or "").strip(),
+            _strip_file_translation_id(rec.get("url") or "").strip(),
             rec.get("workflow_state") or "",
-            tuple(rec.get("module_titles") or []),
+            tuple(_strip_translation_id_artifacts(t).strip() for t in (rec.get("module_titles") or [])),
         )
 
     def _format_ext_lines(rec, prefix):
@@ -592,11 +884,19 @@ def generate_diff_data(
         })
         data["has_changes"] = True
 
+    tid_ignored_old, tid_ignored_new, tid_renamed_modified = _find_translation_id_renamed_files(
+        old_dir, new_dir
+    )
+
     seen_lti_titles = set()
 
     def _add_only_entry(rel_path, status, base_dir):
         norm_rel = rel_path.replace("\\", "/")
         if norm_rel in absorbed_ext_hrefs or _is_ignored_qti_file(norm_rel, old_dir, new_dir):
+            return
+        if status == "Added" and norm_rel in tid_ignored_new:
+            return
+        if status == "Deleted" and norm_rel in tid_ignored_old:
             return
         full_path = os.path.join(base_dir, rel_path)
         if os.path.isdir(full_path):
@@ -631,6 +931,10 @@ def generate_diff_data(
                     file_norm = file_rel.replace("\\", "/")
                     if file_norm in absorbed_ext_hrefs or _is_ignored_qti_file(file_norm, old_dir, new_dir):
                         continue
+                    if status == "Added" and file_norm in tid_ignored_new:
+                        continue
+                    if status == "Deleted" and file_norm in tid_ignored_old:
+                        continue
                     if "lti_resource_links" in file_norm:
                         lti_title = _extract_display_title(file_full, file_rel)
                         lti_key = (status, lti_title.casefold())
@@ -648,6 +952,116 @@ def generate_diff_data(
             seen_lti_titles.add(lti_key)
         add_change(rel_path, status)
 
+    def _compare_file_pair(old_file: str, new_file: str, file_path: str):
+        normalized_fp = file_path.replace("\\", "/")
+        name = os.path.basename(file_path)
+        if normalized_fp in absorbed_ext_hrefs or _is_ignored_qti_file(normalized_fp, old_dir, new_dir):
+            return
+        diff_lines = []
+        labels = []
+        ai_summary = ""
+        status = "Modified (Binary/Metadata)"
+
+        if name.endswith(('.xml', '.html', '.txt', '.qti', '.json')):
+            try:
+                def clean_lines(lines):
+                    cleaned = []
+                    # Allow optional XML wrappers around the metadata to effectively filter them out
+                    uuid_pattern = re.compile(r'^(<[^>]+>)?\s*[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\s*(</[^>]+>)?$', re.IGNORECASE)
+                    canvas_id_pattern = re.compile(r'^(<[^>]+>)?\s*g[a-f0-9]{32}\s*(</[^>]+>)?$', re.IGNORECASE)
+                    timestamp_pattern = re.compile(r'^(<[^>]+>)?\s*\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?\s*(</[^>]+>)?$')
+
+                    for l in lines:
+                        l = _strip_translation_id_artifacts(l).strip()
+                        if not l:
+                            continue
+                        if 'require_lockdown_browser' in l:
+                            continue
+                        if CANVAS_DEFAULT_SCHEMA_RE.match(l):
+                            continue
+                        if ignore_routine_dates and ROUTINE_DATE_XML_RE.match(l):
+                            continue
+                        if uuid_pattern.match(l):
+                            continue
+                        if canvas_id_pattern.match(l):
+                            continue
+                        if timestamp_pattern.match(l):
+                            continue
+                        if name.endswith(".json"):
+                            l = JSON_EXPORT_ID_RE.sub('"export_id":""', l)
+                        m_title_line = XML_TITLE_LINE_RE.match(l)
+                        if m_title_line:
+                            norm_inner = re.sub(r"\s+", " ", m_title_line.group(2)).strip()
+                            l = f"{m_title_line.group(1)}{norm_inner}{m_title_line.group(3)}"
+                        cleaned.append(l)
+                    return cleaned
+
+                if normalized_fp == "course_settings/files_meta.xml":
+                    raw1 = _normalize_files_meta_lines(old_dir, old_file)
+                    raw2 = _normalize_files_meta_lines(new_dir, new_file)
+                elif (
+                    normalized_fp == "imsmanifest.xml"
+                    or (
+                        (absorbed_ext_item_ids or absorbed_ext_resource_ids)
+                        and normalized_fp == "course_settings/module_meta.xml"
+                    )
+                ):
+                    is_mod_meta = normalized_fp == "course_settings/module_meta.xml"
+                    raw1 = _strip_absorbed_external_xml_lines(
+                        old_file,
+                        item_ids=absorbed_ext_item_ids,
+                        resource_ids=absorbed_ext_resource_ids,
+                        affected_module_ids=absorbed_ext_module_ids,
+                        is_module_meta=is_mod_meta,
+                    )
+                    raw2 = _strip_absorbed_external_xml_lines(
+                        new_file,
+                        item_ids=absorbed_ext_item_ids,
+                        resource_ids=absorbed_ext_resource_ids,
+                        affected_module_ids=absorbed_ext_module_ids,
+                        is_module_meta=is_mod_meta,
+                    )
+                else:
+                    raw1 = _get_xml_text_content(old_file)
+                    raw2 = _get_xml_text_content(new_file)
+
+                lines1 = clean_lines(raw1)
+                lines2 = clean_lines(raw2)
+
+                diff = list(difflib.unified_diff(
+                    lines1,
+                    lines2,
+                    fromfile='Previous',
+                    tofile='Current',
+                    n=2,
+                    lineterm=''
+                ))
+
+                if not diff:
+                    return
+
+                labels = get_semantic_labels(diff)
+
+                from ai_summarizer import is_backend_noise_summary, summarize_change
+                page_content = "\n".join(lines2)
+                ai_summary = summarize_change(
+                    page_content, diff, name, summary_language=summary_language
+                )
+                if is_backend_noise_summary(ai_summary):
+                    return
+
+                # Trim extremely long diffs for display
+                if len(diff) > 30:
+                    diff_lines = diff[:30]
+                    diff_lines.append("... (diff truncated)")
+                else:
+                    diff_lines = diff
+                status = "Modified"
+            except Exception:
+                pass
+
+        add_change(file_path, status, diff_lines, labels, ai_summary=ai_summary)
+
     def process_dircmp(cmp_obj, current_path=""):
         for name in cmp_obj.right_only:
             rel_path = os.path.join(current_path, name)
@@ -659,118 +1073,23 @@ def generate_diff_data(
             
         for name in cmp_obj.diff_files:
             file_path = os.path.join(current_path, name)
-            normalized_fp = file_path.replace("\\", "/")
-            if normalized_fp in absorbed_ext_hrefs or _is_ignored_qti_file(normalized_fp, old_dir, new_dir):
-                continue
-            diff_lines = []
-            labels = []
-            ai_summary = ""
-            status = "Modified (Binary/Metadata)"
-            
-            if name.endswith(('.xml', '.html', '.txt', '.qti', '.json')):
-                old_file = os.path.join(cmp_obj.left, name)
-                new_file = os.path.join(cmp_obj.right, name)
-                
-                try:
-                    def clean_lines(lines):
-                        cleaned = []
-                        # Allow optional XML wrappers around the metadata to effectively filter them out
-                        uuid_pattern = re.compile(r'^(<[^>]+>)?\s*[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\s*(</[^>]+>)?$', re.IGNORECASE)
-                        canvas_id_pattern = re.compile(r'^(<[^>]+>)?\s*g[a-f0-9]{32}\s*(</[^>]+>)?$', re.IGNORECASE)
-                        timestamp_pattern = re.compile(r'^(<[^>]+>)?\s*\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?\s*(</[^>]+>)?$')
-                        
-                        for l in lines:
-                            l = l.strip()
-                            if not l:
-                                continue
-                            if 'require_lockdown_browser' in l:
-                                continue
-                            if CANVAS_DEFAULT_SCHEMA_RE.match(l):
-                                continue
-                            if ignore_routine_dates and ROUTINE_DATE_XML_RE.match(l):
-                                continue
-                            if uuid_pattern.match(l):
-                                continue
-                            if canvas_id_pattern.match(l):
-                                continue
-                            if timestamp_pattern.match(l):
-                                continue
-                            if name.endswith(".json"):
-                                l = JSON_EXPORT_ID_RE.sub('"export_id":""', l)
-                            m_title_line = XML_TITLE_LINE_RE.match(l)
-                            if m_title_line:
-                                norm_inner = re.sub(r"\s+", " ", m_title_line.group(2)).strip()
-                                l = f"{m_title_line.group(1)}{norm_inner}{m_title_line.group(3)}"
-                            cleaned.append(l)
-                        return cleaned
-
-                    if (
-                        normalized_fp == "imsmanifest.xml"
-                        or (
-                            (absorbed_ext_item_ids or absorbed_ext_resource_ids)
-                            and normalized_fp == "course_settings/module_meta.xml"
-                        )
-                    ):
-                        is_mod_meta = normalized_fp == "course_settings/module_meta.xml"
-                        raw1 = _strip_absorbed_external_xml_lines(
-                            old_file,
-                            item_ids=absorbed_ext_item_ids,
-                            resource_ids=absorbed_ext_resource_ids,
-                            affected_module_ids=absorbed_ext_module_ids,
-                            is_module_meta=is_mod_meta,
-                        )
-                        raw2 = _strip_absorbed_external_xml_lines(
-                            new_file,
-                            item_ids=absorbed_ext_item_ids,
-                            resource_ids=absorbed_ext_resource_ids,
-                            affected_module_ids=absorbed_ext_module_ids,
-                            is_module_meta=is_mod_meta,
-                        )
-                    else:
-                        raw1 = _get_xml_text_content(old_file)
-                        raw2 = _get_xml_text_content(new_file)
-
-                    lines1 = clean_lines(raw1)
-                    lines2 = clean_lines(raw2)
-                    
-                    diff = list(difflib.unified_diff(
-                        lines1,
-                        lines2,
-                        fromfile='Previous',
-                        tofile='Current',
-                        n=2,
-                        lineterm=''
-                    ))
-                    
-                    if not diff:
-                        continue
-                        
-                    labels = get_semantic_labels(diff)
-                    
-                    from ai_summarizer import is_backend_noise_summary, summarize_change
-                    page_content = "\n".join(lines2)
-                    ai_summary = summarize_change(
-                        page_content, diff, name, summary_language=summary_language
-                    )
-                    if is_backend_noise_summary(ai_summary):
-                        continue
-                    
-                    # Trim extremely long diffs for display
-                    if len(diff) > 30:
-                        diff_lines = diff[:30]
-                        diff_lines.append("... (diff truncated)")
-                    else:
-                        diff_lines = diff
-                    status = "Modified"
-                except Exception:
-                    pass
-            
-            add_change(file_path, status, diff_lines, labels, ai_summary=ai_summary)
+            _compare_file_pair(
+                os.path.join(cmp_obj.left, name),
+                os.path.join(cmp_obj.right, name),
+                file_path,
+            )
                 
         for sub_dir, sub_cmp in cmp_obj.subdirs.items():
             process_dircmp(sub_cmp, os.path.join(current_path, sub_dir))
 
     process_dircmp(dcmp)
+
+    for old_rel, new_rel in tid_renamed_modified:
+        _compare_file_pair(
+            os.path.join(old_dir, old_rel),
+            os.path.join(new_dir, new_rel),
+            new_rel.replace("/", os.sep),
+        )
     
     # Generate Course-Level and Category-Level AI Summaries
     category_titles = {

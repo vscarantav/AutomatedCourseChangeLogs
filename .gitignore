@@ -1,6 +1,5 @@
 .env
 .DS_Store
-reports/
 __pycache__/
 *.pyc
 
@@ -9,3 +8,5 @@ all_courses_history/
 block_history/
 SideQuests/
 *.imscc
+reports/*.lock
+reports/.last_monday_run

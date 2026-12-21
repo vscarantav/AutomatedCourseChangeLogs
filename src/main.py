@@ -1,4 +1,5 @@
 import os
+import re
 import datetime
 import tempfile
 from config_loader import load_config
@@ -82,7 +83,10 @@ def main(courses=None):
             print(f"Skipping {course_code} in the report for its replacement week.")
             continue
         extracted_dirs = [d for d in os.listdir(course_dir) if d.endswith('_extracted') and os.path.isdir(os.path.join(course_dir, d))]
-        extracted_dirs.sort(reverse=True) # Newest first (relies on YYYY-MM-DD prefix)
+        extracted_dirs.sort(
+            key=lambda d: ((re.search(r"\d{4}-\d{2}-\d{2}", d) or None) and re.search(r"\d{4}-\d{2}-\d{2}", d).group(0) or "", d),
+            reverse=True,
+        ) # Newest first by YYYY-MM-DD date
         
         if len(extracted_dirs) < 2:
             print(f"Not enough history for {course_code} to run a diff (needs at least 2 exports).")

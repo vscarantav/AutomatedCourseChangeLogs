@@ -357,6 +357,7 @@ class ParityReport:
     findings: list
     stats: dict
     page_rows: list = field(default_factory=list)
+    items_without_translation_id: list = field(default_factory=list)
     matching_mode: str = "legacy_heuristic"
     ai_qa_enabled: bool = False
 
@@ -371,7 +372,10 @@ def latest_extracted_dir(course_dir: str) -> Optional[str]:
     ]
     if not extracted:
         return None
-    extracted.sort(reverse=True)
+    extracted.sort(
+        key=lambda d: ((m := re.search(r"\d{4}-\d{2}-\d{2}", d)) and m.group(0) or "", d),
+        reverse=True,
+    )
     return os.path.join(course_dir, extracted[0])
 
 
@@ -413,7 +417,7 @@ def load_pages(snapshot_dir: str) -> list:
     return items
 
 
-def load_syllabus(snapshot_dir: str) -> list:
+def load_syllabus(snapshot_dir: str, include_untagged: bool = False) -> list:
     syllabus_path = os.path.join(snapshot_dir, "course_settings", "syllabus.html")
     if not os.path.isfile(syllabus_path):
         return []
@@ -423,7 +427,7 @@ def load_syllabus(snapshot_dir: str) -> list:
     except OSError:
         return []
     tid = _body_translation_id(content)
-    if not tid:
+    if not tid and not include_untagged:
         return []
     title = extract_html_title_from_text(content, "Syllabus")
     return [
@@ -439,7 +443,7 @@ def load_syllabus(snapshot_dir: str) -> list:
     ]
 
 
-def load_discussions(snapshot_dir: str) -> list:
+def load_discussions(snapshot_dir: str, include_untagged: bool = False) -> list:
     items = []
     if not os.path.isdir(snapshot_dir):
         return items
@@ -457,7 +461,7 @@ def load_discussions(snapshot_dir: str) -> list:
         if "<topic" not in text:
             continue
         tid = extract_translation_id(text)
-        if not tid:
+        if not tid and not include_untagged:
             continue
         title_match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
         title = html_lib.unescape(title_match.group(1).strip()) if title_match else slug_from_filename(name)
@@ -624,8 +628,8 @@ def load_question_banks(snapshot_dir: str) -> list:
     return items
 
 
-def load_rubrics(snapshot_dir: str) -> list:
-    """Load Canvas Rubrics carrying a TranslationID from course_settings/rubrics.xml."""
+def load_rubrics(snapshot_dir: str, include_untagged: bool = False) -> list:
+    """Load Canvas Rubrics from course_settings/rubrics.xml (tagged only by default)."""
     items = []
     rubrics_path = os.path.join(snapshot_dir, "course_settings", "rubrics.xml")
     if not os.path.isfile(rubrics_path):
@@ -640,7 +644,7 @@ def load_rubrics(snapshot_dir: str) -> list:
         attrs, body = match.group(1), match.group(2)
         full_block = match.group(0)
         tid = extract_translation_id(body)
-        if not tid:
+        if not tid and not include_untagged:
             continue
         id_m = re.search(r'identifier="([^"]+)"', attrs, re.I)
         file_id = id_m.group(1).strip() if id_m else ""
@@ -2053,9 +2057,53 @@ def compare_snapshots(
                 }
             )
 
+    # Collect every Canvas item lacking a TranslationID across all item types (EN and PT)
+    all_en_inventory = (
+        en_pages
+        + load_syllabus(en_snapshot, include_untagged=True)
+        + load_discussions(en_snapshot, include_untagged=True)
+        + en_quizzes
+        + en_assignments
+        + en_banks
+        + load_rubrics(en_snapshot, include_untagged=True)
+    )
+    all_pt_inventory = (
+        pt_pages
+        + load_syllabus(pt_snapshot, include_untagged=True)
+        + load_discussions(pt_snapshot, include_untagged=True)
+        + pt_quizzes
+        + pt_assignments
+        + pt_banks
+        + load_rubrics(pt_snapshot, include_untagged=True)
+    )
+    cat_rank = {"syllabus": 0, "page": 1, "assignment": 2, "discussion": 3, "quiz": 4, "question_bank": 5, "rubric": 6}
+    items_without_translation_id = []
+    for lang_label, inventory, url_fn in (
+        ("EN", all_en_inventory, _en_url),
+        ("PT", all_pt_inventory, _pt_url),
+    ):
+        for item in inventory:
+            if item.translation_id:
+                continue
+            items_without_translation_id.append(
+                {
+                    "category": item.kind,
+                    "language": lang_label,
+                    "title": item.title,
+                    "url": url_fn(item),
+                    "file_id": item.file_id,
+                }
+            )
+    items_without_translation_id.sort(
+        key=lambda r: (
+            0 if r["language"] == "EN" else 1,
+            cat_rank.get(r["category"], 9),
+            (r["title"] or "").lower(),
+        )
+    )
+
     # Sort all audited items: issues first (missing_pt -> drift -> extra_pt -> aligned), then category & TranslationID
     status_rank = {"missing_pt": 0, "drift": 1, "extra_pt": 2, "aligned": 3}
-    cat_rank = {"page": 0, "syllabus": 1, "assignment": 2, "discussion": 3, "quiz": 4, "question_bank": 5, "rubric": 6}
     page_rows.sort(
         key=lambda r: (
             status_rank.get(r["status"], 9),
@@ -2075,6 +2123,7 @@ def compare_snapshots(
         "pages_with_translation_id_en": pages_with_tid_en,
         "pages_with_translation_id_pt": pages_with_tid_pt,
         "pages_missing_translation_id": pages_missing_tid_count,
+        "items_without_translation_id": len(items_without_translation_id),
         "syllabus_en": len(en_syllabus),
         "syllabus_pt": len(pt_syllabus),
         "syllabus_matched": len(syl_matched),
@@ -2116,6 +2165,7 @@ def compare_snapshots(
         findings=findings,
         stats=stats,
         page_rows=page_rows,
+        items_without_translation_id=items_without_translation_id,
         matching_mode=matching_mode,
         ai_qa_enabled=ai_pages_checked > 0,
     )
@@ -2194,6 +2244,7 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         "highlights": highlights,
         "highlights_omitted": max(0, len(actionable) - len(highlights)),
         "page_rows": list(report.page_rows),
+        "items_without_translation_id": list(report.items_without_translation_id),
     }
 
 
@@ -2381,6 +2432,16 @@ def render_parity_markdown(report: ParityReport) -> str:
             lines.append(
                 f"- **[{finding.severity.upper()}]**{tid_part} EN `{en}` | PT `{pt}` — {finding.message}"
             )
+        lines.append("")
+
+    if report.items_without_translation_id:
+        lines.append(f"## Without Translation ID ({len(report.items_without_translation_id)})")
+        lines.append("")
+        for item in report.items_without_translation_id:
+            cat_label = item.get("category", "item").replace("_", " ").title()
+            lang = item.get("language", "")
+            title = item.get("title") or "—"
+            lines.append(f"- **[{lang}]** ({cat_label}) `{title}`")
         lines.append("")
 
     info_items = [f for f in report.findings if f.severity == "info"]
