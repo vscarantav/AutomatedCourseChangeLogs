@@ -2105,6 +2105,15 @@ def generate_html_report(
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        try {
+            if (window.self !== window.top) {
+                document.body.classList.add('is-embedded');
+            }
+        } catch (_) {
+            document.body.classList.add('is-embedded');
+        }
+        const fsBtn = document.getElementById('embedded-fullscreen-btn');
+        if (fsBtn) fsBtn.href = window.location.href;
         syncWeeklySidebarResponsiveState();
         renderWeeklySidebar();
         const dFilter = document.getElementById('designerFilter');
@@ -2422,6 +2431,7 @@ def generate_html_report(
         <div class="audit-hero-inner">
             <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
             <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
+            <a id="embedded-fullscreen-btn" class="embedded-fullscreen-btn" href="{html.escape(current_weekly_filename, quote=True)}" target="_blank" rel="noopener noreferrer" title="Open full-screen report in a new tab">Open Full Screen <span aria-hidden="true">&#8599;</span></a>
             <h1>Weekly Course Changes Report</h1>
             <p class="audit-hero-copy">
                 See what changed across your courses this week, what matters most,
