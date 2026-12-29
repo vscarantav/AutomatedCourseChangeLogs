@@ -22,28 +22,6 @@ window.PARITY_REPORTS_INDEX = [
     "has_sidebar": false
   },
   {
-    "date": "2026-12-14",
-    "year": 2026,
-    "month": 12,
-    "month_name": "December",
-    "day": 14,
-    "label": "Dec 14",
-    "full_date": "Dec 14, 2026",
-    "filename": "report_2026-12-14.html",
-    "has_sidebar": false
-  },
-  {
-    "date": "2026-12-07",
-    "year": 2026,
-    "month": 12,
-    "month_name": "December",
-    "day": 7,
-    "label": "Dec 7",
-    "full_date": "Dec 7, 2026",
-    "filename": "report_2026-12-07.html",
-    "has_sidebar": false
-  },
-  {
     "date": "2026-11-30",
     "year": 2026,
     "month": 11,

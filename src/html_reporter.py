@@ -1266,7 +1266,7 @@ def build_parity_reports_index(root_dir: str, current_date: str = None) -> list:
         try:
             with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
                 content = fh.read()
-            return 'id="parity-tab"' in content and "parity-course-card" in content
+            return 'id="parity-tab"' in content and 'class="accordion parity-course-card"' in content
         except OSError:
             return False
 
