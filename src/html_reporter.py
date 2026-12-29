@@ -1255,13 +1255,22 @@ def write_reports_index_html(root_dir: str, entries: list) -> str:
 def build_parity_reports_index(root_dir: str, current_date: str = None) -> list:
     """
     Scan reports/ for weekly Language Parity Audit reports matching
-    parity_report_YYYY-MM-DD.html and return newest-first entries grouped by
-    Year -> Month -> Date for the parity sidebar.
+    parity_report_YYYY-MM-DD.html as well as older combined weekly reports
+    (report_YYYY-MM-DD.html) that contained Language Parity Audit cards,
+    returning newest-first entries grouped by Year -> Month -> Date.
     """
     reports_dir = os.path.join(root_dir, "reports")
     by_date = {}
 
-    def _add_date(date_str: str):
+    def _legacy_report_has_parity(fpath: str) -> bool:
+        try:
+            with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+                content = fh.read()
+            return 'id="parity-tab"' in content and "parity-course-card" in content
+        except OSError:
+            return False
+
+    def _add_date(date_str: str, filename: str, has_sidebar: bool = True):
         try:
             dt = datetime.strptime(str(date_str)[:10], "%Y-%m-%d").date()
         except ValueError:
@@ -1276,18 +1285,30 @@ def build_parity_reports_index(root_dir: str, current_date: str = None) -> list:
             "day": dt.day,
             "label": f"{short_month} {dt.day}",
             "full_date": f"{short_month} {dt.day}, {dt.year}",
-            "filename": f"parity_report_{iso}.html",
-            "has_sidebar": True,
+            "filename": filename,
+            "has_sidebar": bool(has_sidebar),
         }
 
+    # First include older combined weekly reports that contained Language Parity Audit cards
     if os.path.isdir(reports_dir):
+        for name in os.listdir(reports_dir):
+            m_wk = WEEKLY_REPORT_FILENAME_RE.match(name)
+            if m_wk:
+                fpath = os.path.join(reports_dir, name)
+                if _legacy_report_has_parity(fpath):
+                    iso = f"{m_wk.group(1)}-{m_wk.group(2)}-{m_wk.group(3)}"
+                    _add_date(iso, filename=name, has_sidebar=False)
+
+        # Dedicated parity_report_YYYY-MM-DD.html files always take precedence
         for name in os.listdir(reports_dir):
             m = PARITY_REPORT_FILENAME_RE.match(name)
             if m:
-                _add_date(f"{m.group(1)}-{m.group(2)}-{m.group(3)}")
+                iso = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+                _add_date(iso, filename=name, has_sidebar=True)
 
     if current_date:
-        _add_date(current_date)
+        iso = str(current_date)[:10]
+        _add_date(iso, filename=f"parity_report_{iso}.html", has_sidebar=True)
 
     return [by_date[k] for k in sorted(by_date.keys(), reverse=True)]
 
@@ -2662,8 +2683,15 @@ def generate_parity_html_report(
         padding: 7px 11px; border-radius: 8px; font-size: 0.835rem; font-weight: 600;
         text-decoration: none; color: var(--audit-ink); border: 1px solid transparent;
     }
+    .weekly-ext-icon {
+        font-size: 0.74rem; color: var(--audit-muted); opacity: 0.55; flex-shrink: 0;
+        transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
     .weekly-sidebar-item.is-available:hover {
         background: var(--audit-teal-soft); border-color: rgba(15, 118, 110, 0.18); color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-item.is-available:hover .weekly-ext-icon {
+        opacity: 1; color: var(--audit-teal-deep); transform: translate(1px, -1px);
     }
     .weekly-sidebar-item.is-active {
         background: linear-gradient(135deg, var(--audit-teal) 0%, #0d6a63 100%);
@@ -2793,7 +2821,14 @@ def generate_parity_html_report(
                     if (isAct) {
                         return `<span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">${label}</span></span>`;
                     }
-                    return `<a class="weekly-sidebar-item is-available" href="${escapeSidebarHtml(fname)}"><span class="weekly-sidebar-label">${label}</span></a>`;
+                    const isLegacy = (it.has_sidebar === false);
+                    const newTabAttrs = isLegacy
+                        ? ' target="_blank" rel="noopener noreferrer" title="Opens in a new tab"'
+                        : '';
+                    const extIcon = isLegacy
+                        ? '<span class="weekly-ext-icon" aria-hidden="true">&#8599;</span>'
+                        : '';
+                    return `<a class="weekly-sidebar-item is-available" href="${escapeSidebarHtml(fname)}"${newTabAttrs}><span class="weekly-sidebar-label">${label}</span>${extIcon}</a>`;
                 }).join('');
                 monthsHtml += `<details class="weekly-month-group"${moOpen}><summary class="weekly-month-summary"><span class="weekly-month-name">${escapeSidebarHtml(monthName)}</span><span class="weekly-month-meta"><span class="weekly-month-count">${items.length}</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list">${itemsHtml}</div></details>`;
             });
@@ -2928,11 +2963,6 @@ def generate_parity_html_report(
     </header>
     <nav class="nav">
         <div class="nav-inner">
-            <div class="nav-left">
-                <div class="nav-links">
-                    <button class="active" type="button">Language Parity Audit</button>
-                </div>
-            </div>
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>
@@ -4559,11 +4589,6 @@ function filterParityProgram() {
     </header>
     <nav class="nav">
         <div class="nav-inner">
-            <div class="nav-left">
-                <div class="nav-links">
-                    <button class="active" type="button">Language Parity Audit</button>
-                </div>
-            </div>
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>

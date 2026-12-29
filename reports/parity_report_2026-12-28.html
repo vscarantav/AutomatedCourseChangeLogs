@@ -1930,8 +1930,15 @@ body.is-embedded .container {
         padding: 7px 11px; border-radius: 8px; font-size: 0.835rem; font-weight: 600;
         text-decoration: none; color: var(--audit-ink); border: 1px solid transparent;
     }
+    .weekly-ext-icon {
+        font-size: 0.74rem; color: var(--audit-muted); opacity: 0.55; flex-shrink: 0;
+        transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
     .weekly-sidebar-item.is-available:hover {
         background: var(--audit-teal-soft); border-color: rgba(15, 118, 110, 0.18); color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-item.is-available:hover .weekly-ext-icon {
+        opacity: 1; color: var(--audit-teal-deep); transform: translate(1px, -1px);
     }
     .weekly-sidebar-item.is-active {
         background: linear-gradient(135deg, var(--audit-teal) 0%, #0d6a63 100%);
@@ -1965,11 +1972,6 @@ body.is-embedded .container {
     </header>
     <nav class="nav">
         <div class="nav-inner">
-            <div class="nav-left">
-                <div class="nav-links">
-                    <button class="active" type="button">Language Parity Audit</button>
-                </div>
-            </div>
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">13</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">1321</strong><span>Total Gaps Across Languages</span></div>
@@ -1996,7 +1998,7 @@ body.is-embedded .container {
                     <span class="weekly-sidebar-caret" aria-hidden="true">&#9660;</span>
                 </summary>
                 <nav id="parity-sidebar-nav" aria-label="Language parity reports by year and month">
-                    <details class="weekly-year-group" open><summary class="weekly-year-summary"><span>2026</span><span class="weekly-chevron" aria-hidden="true"></span></summary><div class="weekly-year-months"><details class="weekly-month-group" open><summary class="weekly-month-summary"><span class="weekly-month-name">December</span><span class="weekly-month-meta"><span class="weekly-month-count">1</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list"><span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">Dec 28</span></span></div></details></div></details>
+                    <details class="weekly-year-group" open><summary class="weekly-year-summary"><span>2026</span><span class="weekly-chevron" aria-hidden="true"></span></summary><div class="weekly-year-months"><details class="weekly-month-group" open><summary class="weekly-month-summary"><span class="weekly-month-name">December</span><span class="weekly-month-meta"><span class="weekly-month-count">4</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list"><span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">Dec 28</span></span><a class="weekly-sidebar-item is-available" href="report_2026-12-21.html" target="_blank" rel="noopener noreferrer" title="Opens in a new tab"><span class="weekly-sidebar-label">Dec 21</span><span class="weekly-ext-icon" aria-hidden="true">&#8599;</span></a><a class="weekly-sidebar-item is-available" href="report_2026-12-14.html" target="_blank" rel="noopener noreferrer" title="Opens in a new tab"><span class="weekly-sidebar-label">Dec 14</span><span class="weekly-ext-icon" aria-hidden="true">&#8599;</span></a><a class="weekly-sidebar-item is-available" href="report_2026-12-07.html" target="_blank" rel="noopener noreferrer" title="Opens in a new tab"><span class="weekly-sidebar-label">Dec 7</span><span class="weekly-ext-icon" aria-hidden="true">&#8599;</span></a></div></details><details class="weekly-month-group"><summary class="weekly-month-summary"><span class="weekly-month-name">November</span><span class="weekly-month-meta"><span class="weekly-month-count">1</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list"><a class="weekly-sidebar-item is-available" href="report_2026-11-30.html" target="_blank" rel="noopener noreferrer" title="Opens in a new tab"><span class="weekly-sidebar-label">Nov 30</span><span class="weekly-ext-icon" aria-hidden="true">&#8599;</span></a></div></details></div></details>
                 </nav>
             </details>
         </aside>
@@ -23011,7 +23013,7 @@ Your assignments may be used to support the development and improvement of Artif
         }
     }
 
-    const EMBEDDED_PARITY_REPORTS = [{"date": "2026-12-28", "year": 2026, "month": 12, "month_name": "December", "day": 28, "label": "Dec 28", "full_date": "Dec 28, 2026", "filename": "parity_report_2026-12-28.html", "has_sidebar": true}];
+    const EMBEDDED_PARITY_REPORTS = [{"date": "2026-12-28", "year": 2026, "month": 12, "month_name": "December", "day": 28, "label": "Dec 28", "full_date": "Dec 28, 2026", "filename": "parity_report_2026-12-28.html", "has_sidebar": true}, {"date": "2026-12-21", "year": 2026, "month": 12, "month_name": "December", "day": 21, "label": "Dec 21", "full_date": "Dec 21, 2026", "filename": "report_2026-12-21.html", "has_sidebar": false}, {"date": "2026-12-14", "year": 2026, "month": 12, "month_name": "December", "day": 14, "label": "Dec 14", "full_date": "Dec 14, 2026", "filename": "report_2026-12-14.html", "has_sidebar": false}, {"date": "2026-12-07", "year": 2026, "month": 12, "month_name": "December", "day": 7, "label": "Dec 7", "full_date": "Dec 7, 2026", "filename": "report_2026-12-07.html", "has_sidebar": false}, {"date": "2026-11-30", "year": 2026, "month": 11, "month_name": "November", "day": 30, "label": "Nov 30", "full_date": "Nov 30, 2026", "filename": "report_2026-11-30.html", "has_sidebar": false}];
     const CURRENT_PARITY_FILENAME = "parity_report_2026-12-28.html";
 
     function escapeSidebarHtml(str) {
@@ -23071,7 +23073,14 @@ Your assignments may be used to support the development and improvement of Artif
                     if (isAct) {
                         return `<span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">${label}</span></span>`;
                     }
-                    return `<a class="weekly-sidebar-item is-available" href="${escapeSidebarHtml(fname)}"><span class="weekly-sidebar-label">${label}</span></a>`;
+                    const isLegacy = (it.has_sidebar === false);
+                    const newTabAttrs = isLegacy
+                        ? ' target="_blank" rel="noopener noreferrer" title="Opens in a new tab"'
+                        : '';
+                    const extIcon = isLegacy
+                        ? '<span class="weekly-ext-icon" aria-hidden="true">&#8599;</span>'
+                        : '';
+                    return `<a class="weekly-sidebar-item is-available" href="${escapeSidebarHtml(fname)}"${newTabAttrs}><span class="weekly-sidebar-label">${label}</span>${extIcon}</a>`;
                 }).join('');
                 monthsHtml += `<details class="weekly-month-group"${moOpen}><summary class="weekly-month-summary"><span class="weekly-month-name">${escapeSidebarHtml(monthName)}</span><span class="weekly-month-meta"><span class="weekly-month-count">${items.length}</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list">${itemsHtml}</div></details>`;
             });

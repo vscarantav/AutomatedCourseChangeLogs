@@ -184,7 +184,7 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertNotIn("Excel Tips", weekly_body)
 
         report = generate_parity_html_report("2026-09-08", [course])
-        self.assertIn(">Language Parity Audit</button>", report)
+        self.assertNotIn(">Language Parity Audit</button>", report)
         self.assertIn('id="parity-tab"', report)
         parity_section = report.split('id="parity-tab"')[1]
         self.assertIn('<span class="course-name">MATH108X</span>', parity_section)
@@ -855,8 +855,19 @@ class HtmlReporterTests(unittest.TestCase):
             self.assertIn('url=report_2026-12-28.html', idx_content)
             self.assertIn('window.location.replace("report_2026-12-28.html")', idx_content)
 
+            os.makedirs(os.path.join(tmp, "reports"), exist_ok=True)
+            with open(os.path.join(tmp, "reports", "report_2026-12-21.html"), "w", encoding="utf-8") as fh:
+                fh.write('<div id="parity-tab"><div class="accordion parity-course-card"></div></div>')
+            with open(os.path.join(tmp, "reports", "report_2026-12-14.html"), "w", encoding="utf-8") as fh:
+                fh.write('<div id="parity-tab"><div id="parity-empty-state"></div></div>')
             p_entries = build_parity_reports_index(tmp, current_date="2026-12-28")
-            self.assertEqual([e["filename"] for e in p_entries], ["parity_report_2026-12-28.html"])
+            self.assertEqual(
+                [(e["filename"], e["has_sidebar"]) for e in p_entries],
+                [
+                    ("parity_report_2026-12-28.html", True),
+                    ("report_2026-12-21.html", False),
+                ],
+            )
             p_js = write_parity_reports_index_js(tmp, p_entries)
             self.assertTrue(os.path.isfile(p_js))
             p_html = write_parity_index_html(tmp, p_entries)
