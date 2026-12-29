@@ -3,8 +3,8 @@
   "course_counters": {
     "BUS105": 38,
     "BUS180": 108,
-    "COMM150": 199,
-    "CSE110": 120,
+    "COMM150": 201,
+    "CSE110": 124,
     "CSE111": 106,
     "CSE210": 123,
     "CSE310": 107,
@@ -8657,7 +8657,7 @@
       "translation_id": "CSE110-QZ-006",
       "en_title": "W02 Code-along Activity: Areas of Shapes",
       "pt_title": "S02 - Atividade Guiada de Programação: Áreas de Figuras",
-      "description": "[Different Content] Conditions Section: The Portuguese version replaces the bulleted list of four specific conditions (including attempt limits, score retention, individual assignment rule, and prohibition of outside resources/AI) with a single generic statement allowing materials and notes."
+      "description": "[Different Content] Numbered List Item 2: The Portuguese text omits the instruction to answer questions about the activity ('and answer questions about the activity')."
     },
     "CSE110-109": {
       "id": "CSE110-109",
@@ -27228,6 +27228,120 @@
       "en_url": "",
       "pt_url": "https://byupw.instructure.com/courses/55973/discussion_topics",
       "description": "PT discussion is missing a Translation ID."
+    },
+    "COMM150-200": {
+      "id": "COMM150-200",
+      "course": "COMM150",
+      "section": "drift",
+      "category": "quiz",
+      "key": "COMM150|quiz|tid:COMM150-QZ-003|drift|0b8474d47753",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "COMM150|quiz|tid:COMM150-QZ-003",
+      "translation_id": "COMM150-QZ-003",
+      "en_title": "W01 Prepare: Foundations",
+      "pt_title": "S01 Introdução: Fundamentos",
+      "en_url": "https://byupw.instructure.com/courses/373/quizzes/1317",
+      "pt_url": "https://byupw.instructure.com/courses/4375/quizzes/35777",
+      "location": "Item Title",
+      "discrepancy_type": "Different Content",
+      "english": "W01 Prepare: Foundations",
+      "portuguese": "S01 Introdução: Fundamentos",
+      "description": "The course activity title translates 'Prepare' as 'Introdução' (Introduction) instead of 'Preparação'."
+    },
+    "COMM150-201": {
+      "id": "COMM150-201",
+      "course": "COMM150",
+      "section": "drift",
+      "category": "quiz",
+      "key": "COMM150|quiz|tid:COMM150-QZ-003|drift|da40b9ba42c4",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "COMM150|quiz|tid:COMM150-QZ-003",
+      "translation_id": "COMM150-QZ-003",
+      "en_title": "W01 Prepare: Foundations",
+      "pt_title": "S01 Introdução: Fundamentos",
+      "en_url": "https://byupw.instructure.com/courses/373/quizzes/1317",
+      "pt_url": "https://byupw.instructure.com/courses/4375/quizzes/35777",
+      "location": "List Item 3",
+      "discrepancy_type": "Missing",
+      "english": "3. You are welcome to retake it. You have three attempts. The highest score will be kept.",
+      "portuguese": "[N/A]",
+      "description": "The entire third list item stating that students can retake the quiz with three attempts and the highest score kept is missing from the Portuguese text."
+    },
+    "CSE110-121": {
+      "id": "CSE110-121",
+      "course": "CSE110",
+      "section": "drift",
+      "category": "assignment",
+      "key": "CSE110|assignment|tid:CSE110-AS-004|drift|a254259b1e36",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "CSE110|assignment|tid:CSE110-AS-004",
+      "translation_id": "CSE110-AS-004",
+      "en_title": "W04 Project: Word Puzzle",
+      "pt_title": "S04 - Projeto: Adivinhação de Palavras",
+      "en_url": "https://byupw.instructure.com/courses/295/assignments/556",
+      "pt_url": "https://byupw.instructure.com/courses/762/assignments/15372",
+      "location": "Heading",
+      "discrepancy_type": "Missing",
+      "english": "Instructions",
+      "portuguese": "Instruções",
+      "description": "The heading formatting (H3) present in the English version is missing in the Portuguese version, where 'Instruções' appears as plain text."
+    },
+    "CSE110-122": {
+      "id": "CSE110-122",
+      "course": "CSE110",
+      "section": "drift",
+      "category": "assignment",
+      "key": "CSE110|assignment|tid:CSE110-AS-004|drift|d413d06f73bb",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "CSE110|assignment|tid:CSE110-AS-004",
+      "translation_id": "CSE110-AS-004",
+      "en_title": "W04 Project: Word Puzzle",
+      "pt_title": "S04 - Projeto: Adivinhação de Palavras",
+      "en_url": "https://byupw.instructure.com/courses/295/assignments/556",
+      "pt_url": "https://byupw.instructure.com/courses/762/assignments/15372",
+      "location": "List Item 1",
+      "discrepancy_type": "Different Content",
+      "english": "Complete the following activity:",
+      "portuguese": "Completea seguinte atividade:",
+      "description": "There is a spacing error where two words are fused together ('Completea' instead of 'Complete a')."
+    },
+    "CSE110-123": {
+      "id": "CSE110-123",
+      "course": "CSE110",
+      "section": "drift",
+      "category": "assignment",
+      "key": "CSE110|assignment|tid:CSE110-AS-004|drift|f98d3df2af0b",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "CSE110|assignment|tid:CSE110-AS-004",
+      "translation_id": "CSE110-AS-004",
+      "en_title": "W04 Project: Word Puzzle",
+      "pt_title": "S04 - Projeto: Adivinhação de Palavras",
+      "en_url": "https://byupw.instructure.com/courses/295/assignments/556",
+      "pt_url": "https://byupw.instructure.com/courses/762/assignments/15372",
+      "location": "List Item 2",
+      "discrepancy_type": "Different Content",
+      "english": "Submit your program in the file upload tab.",
+      "portuguese": "Envieseu programa na aba de envio de arquivos.",
+      "description": "There is a spacing error where two words are fused together ('Envieseu' instead of 'Envie seu')."
+    },
+    "CSE110-124": {
+      "id": "CSE110-124",
+      "course": "CSE110",
+      "section": "drift",
+      "category": "assignment",
+      "key": "CSE110|assignment|tid:CSE110-AS-004|drift",
+      "first_seen": "2026-12-28",
+      "last_seen": "2026-12-28",
+      "item_scope": "CSE110|assignment|tid:CSE110-AS-004",
+      "translation_id": "CSE110-AS-004",
+      "en_title": "W04 Project: Word Puzzle",
+      "pt_title": "S04 - Projeto: Adivinhação de Palavras",
+      "description": "[Different Content] List Item 2: There is a spacing error where two words are fused together ('Envieseu' instead of 'Envie seu')."
     }
   },
   "key_to_id": {
@@ -28676,7 +28790,13 @@
     "WDD231|question_bank|tid:WDD231-QB-002|drift": "WDD231-056",
     "WDD231|no_tid|EN|discussion|g78ba6fdff07bf45de75b04435d56b7c9": "WDD231-057",
     "WDD231|no_tid|PT|page|setup-and-outreach-by-paul-cheney": "WDD231-058",
-    "WDD231|no_tid|PT|discussion|g0ec8634b0ab1e556d8621bd826921b99": "WDD231-059"
+    "WDD231|no_tid|PT|discussion|g0ec8634b0ab1e556d8621bd826921b99": "WDD231-059",
+    "COMM150|quiz|tid:COMM150-QZ-003|drift|0b8474d47753": "COMM150-200",
+    "COMM150|quiz|tid:COMM150-QZ-003|drift|da40b9ba42c4": "COMM150-201",
+    "CSE110|assignment|tid:CSE110-AS-004|drift|a254259b1e36": "CSE110-121",
+    "CSE110|assignment|tid:CSE110-AS-004|drift|d413d06f73bb": "CSE110-122",
+    "CSE110|assignment|tid:CSE110-AS-004|drift|f98d3df2af0b": "CSE110-123",
+    "CSE110|assignment|tid:CSE110-AS-004|drift": "CSE110-124"
   },
   "ai_cache": {
     "BUS105|page|tid:BUS105-PG-002": {
@@ -41452,6 +41572,55 @@
       "content_hash": "e3682796293b8207163202db3bbc3420ed6c8e2e60c1d9025aa5beb50888cb76",
       "summary": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
       "discrepancies": [],
+      "updated_at": "2026-12-28"
+    },
+    "COMM150|quiz|tid:COMM150-QZ-003": {
+      "content_hash": "a7059bfb2d05a6cb7215fc42763a2bb73f85c6d9442a32e162e7ebe2ccff8973",
+      "summary": "The Portuguese translation is missing the third numbered list item regarding quiz retakes and attempts, and the item title translates 'Prepare' as 'Introdução' instead of 'Preparação'.",
+      "discrepancies": [
+        {
+          "location": "Item Title",
+          "english": "W01 Prepare: Foundations",
+          "portuguese": "S01 Introdução: Fundamentos",
+          "discrepancy_type": "Different Content",
+          "description": "The course activity title translates 'Prepare' as 'Introdução' (Introduction) instead of 'Preparação'."
+        },
+        {
+          "location": "List Item 3",
+          "english": "3. You are welcome to retake it. You have three attempts. The highest score will be kept.",
+          "portuguese": "[N/A]",
+          "discrepancy_type": "Missing",
+          "description": "The entire third list item stating that students can retake the quiz with three attempts and the highest score kept is missing from the Portuguese text."
+        }
+      ],
+      "updated_at": "2026-12-28"
+    },
+    "CSE110|assignment|tid:CSE110-AS-004": {
+      "content_hash": "90bea8b320900793fa1dd5be0d76c5a38d63231e42622c42d9806019b79f2e75",
+      "summary": "The Portuguese assignment deviates from the English canon due to missing heading formatting on 'Instruções' and typographical spacing errors in both list items.",
+      "discrepancies": [
+        {
+          "location": "Heading",
+          "english": "Instructions",
+          "portuguese": "Instruções",
+          "discrepancy_type": "Missing",
+          "description": "The heading formatting (H3) present in the English version is missing in the Portuguese version, where 'Instruções' appears as plain text."
+        },
+        {
+          "location": "List Item 1",
+          "english": "Complete the following activity:",
+          "portuguese": "Completea seguinte atividade:",
+          "discrepancy_type": "Different Content",
+          "description": "There is a spacing error where two words are fused together ('Completea' instead of 'Complete a')."
+        },
+        {
+          "location": "List Item 2",
+          "english": "Submit your program in the file upload tab.",
+          "portuguese": "Envieseu programa na aba de envio de arquivos.",
+          "discrepancy_type": "Different Content",
+          "description": "There is a spacing error where two words are fused together ('Envieseu' instead of 'Envie seu')."
+        }
+      ],
       "updated_at": "2026-12-28"
     }
   },
