@@ -797,10 +797,12 @@ class HtmlReporterTests(unittest.TestCase):
         )
         parity_tab = report.split('id="parity-tab"', 1)[1]
 
-        # Discrepancy IDs rendered
-        self.assertIn("COMM150-001", parity_tab)
-        self.assertIn("COMM150-002", parity_tab)
-        self.assertIn("COMM150-003", parity_tab)
+        # Discrepancy IDs stored under the hood (data-disc-id), NOT rendered visibly as badges/columns
+        self.assertIn("data-disc-id='COMM150-001'", parity_tab)
+        self.assertIn("data-disc-id='COMM150-002'", parity_tab)
+        self.assertIn("data-disc-id='COMM150-003'", parity_tab)
+        self.assertNotIn("class='parity-disc-id'", parity_tab)
+        self.assertNotIn("<th>ID</th>", parity_tab)
 
         # Intentional Differences section exists and contains COMM150-003 (count=1),
         # while Different Content contains only COMM150-002 (count=1), so total open gaps = 2 (1 missing + 1 open drift)

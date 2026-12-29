@@ -198,20 +198,19 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
                     const descCell = subLoc ? `<div class="parity-row-element">${subLoc}</div><div>${desc}</div>` : desc;
                     return `<tr data-disc-id="${escHtml(d.id)}">`
                         + locTd
-                        + `<td><span class="parity-disc-id">${escHtml(d.id)}</span></td>`
                         + `<td class="parity-snippet">${escHtml(d.english || '[N/A]')}</td>`
                         + `<td class="parity-snippet">${escHtml(d.portuguese || '[N/A]')}</td>`
                         + `<td>${discrepancyBadgeHtml(d.discrepancy_type)}</td>`
                         + `<td>${descCell}</td>`
-                        + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" aria-label="Mark ${escHtml(d.id)} as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
+                        + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" aria-label="Mark discrepancy as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
                         + `</tr>`;
                 }).join('');
-                bodyHtml = `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>ID</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+                bodyHtml = `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
             } else {
                 const d = grp.rows[0];
                 pillHtml = `<span class="parity-status-pill parity-status-drift">Different Content</span>`;
                 const locHtml = locationCellHtml(d.en_title, d.pt_title, d.en_url, d.pt_url);
-                bodyHtml = `<div style="font-size: 0.88rem;">${locHtml}<div style="margin-top: 6px;"><span class="parity-disc-id">${escHtml(d.id)}</span> ${escHtml(d.description || d.detail || 'Content differs between EN and PT.')}</div>`
+                bodyHtml = `<div data-disc-id="${escHtml(d.id)}" style="font-size: 0.88rem;">${locHtml}<div style="margin-top: 6px;">${escHtml(d.description || d.detail || 'Content differs between EN and PT.')}</div>`
                     + `<label class="parity-intentional-inline"><input type="checkbox" class="parity-intentional-cb" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"> Mark as intentional difference</label></div>`;
             }
 
@@ -233,15 +232,14 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             const descCell = subLoc ? `<div class="parity-row-element">${subLoc}</div><div>${desc}</div>` : desc;
             return `<tr data-disc-id="${escHtml(d.id)}">`
                 + `<td class="parity-location-merged">${locHtml}</td>`
-                + `<td><span class="parity-disc-id">${escHtml(d.id)}</span></td>`
                 + `<td class="parity-snippet">${escHtml(d.english || '[N/A]')}</td>`
                 + `<td class="parity-snippet">${escHtml(d.portuguese || '[N/A]')}</td>`
                 + `<td>${discrepancyBadgeHtml(d.discrepancy_type)}</td>`
                 + `<td>${descCell}</td>`
-                + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" checked aria-label="Unmark ${escHtml(d.id)} as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
+                + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" checked aria-label="Unmark discrepancy as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
                 + `</tr>`;
         }).join('');
-        return `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>ID</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+        return `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
     }
 
     function rerenderCourseCard(courseCode, pulseIntentional) {
@@ -408,7 +406,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         }
 
         if (!items.length) {
-            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--audit-muted);padding:20px;">No fixed issues for the current filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--audit-muted);padding:20px;">No fixed issues for the current filter.</td></tr>';
         } else {
             tbody.innerHTML = items.map(it => {
                 const url = safeHttpUrl(it.en_url) || safeHttpUrl(it.pt_url);
@@ -418,8 +416,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
                 const badge = it.resolution === 'intentional'
                     ? '<span class="parity-resolution-pill">Intentional</span>'
                     : '';
-                return `<tr>`
-                    + `<td><span class="parity-disc-id">${escHtml(it.id)}</span></td>`
+                return `<tr data-disc-id="${escHtml(it.id)}">`
                     + `<td><strong>${escHtml(it.course)}</strong></td>`
                     + `<td>${pageHtml}</td>`
                     + `<td>${escHtml(it.change_fixed || '')}${badge}</td>`
@@ -573,7 +570,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         return candidate;
     }
 
-    function buildWorksheetXml(headers, rows) {
+    function buildWorksheetParts(headers, rows) {
         const colWidths = headers.map(h => Math.max(12, String(h || '').length + 3));
         const allRows = [headers].concat(rows);
         allRows.forEach(r => {
@@ -587,23 +584,48 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`
         ).join('') + '</cols>';
 
+        const hyperlinks = [];
         const sheetRowsXml = allRows.map((row, rIdx) => {
             const rowNum = rIdx + 1;
-            const styleId = rIdx === 0 ? 1 : 0;
             const cellsXml = row.map((val, cIdx) => {
                 const ref = colIndexToLetter(cIdx) + rowNum;
-                const safe = xmlEsc(val);
+                const rawStr = String(val == null ? '' : val);
+                const urlVal = rIdx > 0 ? safeHttpUrl(rawStr) : '';
+                let styleId = rIdx === 0 ? 1 : 0;
+                if (urlVal) {
+                    styleId = 2;
+                    const rId = `rId${hyperlinks.length + 1}`;
+                    hyperlinks.push({ ref: ref, rId: rId, url: urlVal });
+                }
+                const safe = xmlEsc(rawStr);
                 return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${safe}</t></is></c>`;
             }).join('');
             return `<row r="${rowNum}">${cellsXml}</row>`;
         }).join('');
 
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        const hyperlinksXml = hyperlinks.length
+            ? '<hyperlinks>' + hyperlinks.map(h => `<hyperlink ref="${h.ref}" r:id="${h.rId}"/>`).join('') + '</hyperlinks>'
+            : '';
+
+        const sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
             + colsXml
             + `<sheetData>${sheetRowsXml}</sheetData>`
+            + hyperlinksXml
             + '</worksheet>';
+
+        const relsXml = hyperlinks.length
+            ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + hyperlinks.map(h =>
+                    `<Relationship Id="${h.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(h.url)}" TargetMode="External"/>`
+                ).join('')
+                + '</Relationships>'
+            : '';
+
+        return { sheetXml: sheetXml, relsXml: relsXml };
     }
 
     function buildZipUint8Array(files) {
@@ -734,9 +756,10 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
 
         const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            + '<fonts count="2">'
+            + '<fonts count="3">'
             + '<font><sz val="11"/><name val="Calibri"/></font>'
             + '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+            + '<font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font>'
             + '</fonts>'
             + '<fills count="3">'
             + '<fill><patternFill patternType="none"/></fill>'
@@ -745,9 +768,10 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             + '</fills>'
             + '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            + '<cellXfs count="2">'
+            + '<cellXfs count="3">'
             + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
             + '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+            + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
             + '</cellXfs>'
             + '</styleSheet>';
 
@@ -759,10 +783,17 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             { name: 'xl/styles.xml', content: stylesXml }
         ];
         namedSheets.forEach(s => {
+            const parts = buildWorksheetParts(s.headers, s.rows);
             files.push({
                 name: `xl/worksheets/sheet${s.id}.xml`,
-                content: buildWorksheetXml(s.headers, s.rows)
+                content: parts.sheetXml
             });
+            if (parts.relsXml) {
+                files.push({
+                    name: `xl/worksheets/_rels/sheet${s.id}.xml.rels`,
+                    content: parts.relsXml
+                });
+            }
         });
 
         const bytes = buildZipUint8Array(files);
@@ -787,12 +818,11 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         });
 
         const diffHeaders = [
-            'ID', 'Category', 'English Title', 'Portuguese Title',
+            'Category', 'English Title', 'Portuguese Title',
             'EN URL', 'PT URL', 'Location', 'English (Canon)',
             'Portuguese (Translated)', 'Discrepancy Type', 'Description'
         ];
         const diffMapper = d => [
-            d.id || '',
             categoryLabel(d.category),
             d.en_title || '',
             d.pt_title || '',
@@ -808,16 +838,16 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         const sheets = [
             {
                 name: 'Missing in Portuguese',
-                headers: ['ID', 'Category', 'English Title', 'EN URL', 'Detail'],
+                headers: ['Category', 'English Title', 'EN URL', 'Detail'],
                 rows: (cdata.missing_items || []).map(r => [
-                    r.id || '', categoryLabel(r.category), r.en_title || '', r.en_url || '', r.detail || ''
+                    categoryLabel(r.category), r.en_title || '', r.en_url || '', r.detail || ''
                 ])
             },
             {
                 name: 'Extra in Portuguese',
-                headers: ['ID', 'Category', 'Portuguese Title', 'PT URL', 'Detail'],
+                headers: ['Category', 'Portuguese Title', 'PT URL', 'Detail'],
                 rows: (cdata.extra_items || []).map(r => [
-                    r.id || '', categoryLabel(r.category), r.pt_title || '', r.pt_url || '', r.detail || ''
+                    categoryLabel(r.category), r.pt_title || '', r.pt_url || '', r.detail || ''
                 ])
             },
             {
@@ -827,9 +857,9 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             },
             {
                 name: 'Without Translation ID',
-                headers: ['ID', 'Language', 'Category', 'Title', 'Canvas URL'],
+                headers: ['Language', 'Category', 'Title', 'Canvas URL'],
                 rows: (cdata.no_tid_items || []).map(r => [
-                    r.id || '', r.language || '', categoryLabel(r.category), r.title || '', r.url || ''
+                    r.language || '', categoryLabel(r.category), r.title || '', r.url || ''
                 ])
             },
             {

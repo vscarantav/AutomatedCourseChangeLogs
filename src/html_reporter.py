@@ -318,19 +318,19 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
     pt_url = str(row.get("pt_url") or "")
     discrepancies = row.get("discrepancies") or []
     item_id = str(row.get("id") or "")
-    id_badge = f"<span class='parity-disc-id'>{html.escape(item_id)}</span>" if item_id else ""
+    safe_item_id = html.escape(item_id, quote=True)
     page_key = html.escape(str(row.get("page_key") or item_id or raw_en_t or raw_pt_t), quote=True)
     course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
 
     if section_kind == "missing_pt":
         pill = "<span class='parity-status-pill parity-status-missing_pt'>Missing in PT</span>"
-        title_html = f"{id_badge}{cat_badge}<strong>{en_t}</strong>"
+        title_html = f"{cat_badge}<strong>{en_t}</strong>"
         loc_html = _build_location_cell_html(raw_en_t, "", en_url, "")
         detail_txt = html.escape(str(row.get("detail") or "EN item is missing in PT."))
         body_html = f"<div style='color: var(--audit-red); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
     elif section_kind == "extra_pt":
         pill = "<span class='parity-status-pill parity-status-extra_pt'>Extra in PT</span>"
-        title_html = f"{id_badge}{cat_badge}<strong>{pt_t}</strong>"
+        title_html = f"{cat_badge}<strong>{pt_t}</strong>"
         loc_html = _build_location_cell_html("", raw_pt_t, "", pt_url)
         detail_txt = html.escape(str(row.get("detail") or "PT item has no EN counterpart."))
         body_html = f"<div style='color: var(--audit-navy-2); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
@@ -350,7 +350,7 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
             for idx_d, d in enumerate(discrepancies):
                 disc_id = str(d.get("id") or "")
                 disc_id_js = html.escape(json.dumps(disc_id), quote=True)
-                safe_disc_id = html.escape(disc_id)
+                safe_disc_id = html.escape(disc_id, quote=True)
                 sub_loc = html.escape(str(d.get("location") or ""))
                 en_snip = html.escape(str(d.get("english") or "[N/A]"))
                 pt_snip = html.escape(str(d.get("portuguese") or "[N/A]"))
@@ -369,14 +369,13 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
                 disc_rows.append(
                     f"<tr data-disc-id='{safe_disc_id}'>"
                     f"{loc_td}"
-                    f"<td><span class='parity-disc-id'>{safe_disc_id}</span></td>"
                     f"<td class='parity-snippet'>{en_snip}</td>"
                     f"<td class='parity-snippet'>{pt_snip}</td>"
                     f"<td>{d_badge}</td>"
                     f"<td>{desc_cell}</td>"
                     f"<td class='parity-intentional-cell'>"
                     f"<input type='checkbox' class='parity-intentional-cb' "
-                    f"aria-label='Mark {safe_disc_id} as intentional difference' "
+                    f"aria-label='Mark discrepancy as intentional difference' "
                     f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
                     f"</td>"
                     "</tr>"
@@ -387,7 +386,6 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
                     <thead>
                         <tr>
                             <th>Location</th>
-                            <th>ID</th>
                             <th>English (Canon)</th>
                             <th>Portuguese (Translated)</th>
                             <th>Discrepancy Type</th>
@@ -407,8 +405,8 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
             detail_txt = html.escape(str(row.get("detail") or "Content differs between EN and PT."))
             disc_id_js = html.escape(json.dumps(item_id), quote=True)
             body_html = (
-                f"<div style='font-size: 0.88rem;'>{loc_html}"
-                f"<div style='margin-top: 6px;'>{id_badge} {detail_txt}</div>"
+                f"<div data-disc-id='{safe_item_id}' style='font-size: 0.88rem;'>{loc_html}"
+                f"<div style='margin-top: 6px;'>{detail_txt}</div>"
                 f"<label class='parity-intentional-inline'>"
                 f"<input type='checkbox' class='parity-intentional-cb' "
                 f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\"> "
@@ -426,7 +424,7 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
         safe_title = html.escape(raw_title or "—")
         item_url = str(row.get("url") or (row.get("pt_url") if is_pt else row.get("en_url")) or "")
         pill = "<span class='parity-status-pill parity-status-no_tid'>No Translation ID</span>"
-        title_html = f"{id_badge}{cat_badge}{lang_tag}<strong>{safe_title}</strong>"
+        title_html = f"{cat_badge}{lang_tag}<strong>{safe_title}</strong>"
         loc_html = (
             _build_location_cell_html("", raw_title, "", item_url)
             if is_pt
@@ -450,9 +448,10 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
         )
         body_html = f"<div class='parity-perfect-match'>{detail_txt}</div>"
 
+    disc_attr = f" data-disc-id='{safe_item_id}'" if (item_id and section_kind in {"missing_pt", "extra_pt", "no_tid"}) else ""
     return f"""
     <details class="parity-page-qa-item">
-        <summary data-page-key="{page_key}">
+        <summary data-page-key="{page_key}"{disc_attr}>
             <span class="parity-page-qa-title">
                 {title_html}
             </span>
@@ -472,7 +471,7 @@ def _render_intentional_table_html(intentional_items, course_code=""):
     rows_html = []
     for d in intentional_items:
         disc_id = str(d.get("id") or "")
-        safe_id = html.escape(disc_id)
+        safe_id = html.escape(disc_id, quote=True)
         disc_id_js = html.escape(json.dumps(disc_id), quote=True)
         loc_html = _build_location_cell_html(
             d.get("en_title") or "",
@@ -493,14 +492,13 @@ def _render_intentional_table_html(intentional_items, course_code=""):
         rows_html.append(
             f"<tr data-disc-id='{safe_id}'>"
             f"<td class='parity-location-merged'>{loc_html}</td>"
-            f"<td><span class='parity-disc-id'>{safe_id}</span></td>"
             f"<td class='parity-snippet'>{en_snip}</td>"
             f"<td class='parity-snippet'>{pt_snip}</td>"
             f"<td>{d_badge}</td>"
             f"<td>{desc_cell}</td>"
             f"<td class='parity-intentional-cell'>"
             f"<input type='checkbox' class='parity-intentional-cb' checked "
-            f"aria-label='Unmark {safe_id} as intentional difference' "
+            f"aria-label='Unmark discrepancy as intentional difference' "
             f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
             f"</td>"
             "</tr>"
@@ -511,7 +509,6 @@ def _render_intentional_table_html(intentional_items, course_code=""):
             <thead>
                 <tr>
                     <th>Location</th>
-                    <th>ID</th>
                     <th>English (Canon)</th>
                     <th>Portuguese (Translated)</th>
                     <th>Discrepancy Type</th>
@@ -2346,7 +2343,6 @@ def generate_html_report(
                 <table class="parity-modal-table">
                     <thead>
                         <tr>
-                            <th>ID</th>
                             <th>Course</th>
                             <th>Page</th>
                             <th>Change Fixed</th>
@@ -4089,7 +4085,6 @@ function filterParityProgram() {
                     <table class="parity-modal-table">
                         <thead>
                             <tr>
-                                <th>ID</th>
                                 <th>Course</th>
                                 <th>Page</th>
                                 <th>Change Fixed</th>
