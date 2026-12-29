@@ -42,7 +42,9 @@ jobs:
             reports/*.jpg \
             reports/*.svg \
             reports/*.ico; do
-            cp "$f" _site/
+            if [ -f "$f" ]; then
+              cp "$f" _site/
+            fi
           done
 
           # Guarantee a landing index.html redirecting to the newest weekly report
