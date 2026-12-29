@@ -2585,11 +2585,33 @@ def generate_parity_html_report(
     .parity-badge { background: rgba(100, 181, 246, 0.15); color: #64b5f6; border: 1px solid #64b5f6; padding: 0.3rem 0.8rem; border-radius: 20px; font-weight: bold; font-size: 0.8rem; white-space: nowrap; }
     .accordion-content { display: none; padding: 1rem; border-top: 1px solid var(--border); }
     """ + "\n" + visual_css + """
+    .parity-nav-inner {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 16px;
+    }
+    .parity-nav-inner > #nav-stats-parity {
+        grid-column: 2;
+        justify-self: center;
+    }
+    .parity-nav-inner > .nav-actions {
+        grid-column: 3;
+        justify-self: end;
+    }
     .parity-nav-filters {
         display: flex;
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
+    }
+    @media (max-width: 1020px) {
+        .parity-nav-inner {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 12px;
+        }
     }
     .weekly-shell {
         max-width: 1428px;
@@ -2962,7 +2984,7 @@ def generate_parity_html_report(
         </div>
     </header>
     <nav class="nav">
-        <div class="nav-inner">
+        <div class="nav-inner parity-nav-inner">
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>
@@ -4588,7 +4610,7 @@ function filterParityProgram() {
         </div>
     </header>
     <nav class="nav">
-        <div class="nav-inner">
+        <div class="nav-inner parity-nav-inner">
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>

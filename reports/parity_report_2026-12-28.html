@@ -1832,11 +1832,33 @@ body.is-embedded .container {
 }
 
 
+    .parity-nav-inner {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 16px;
+    }
+    .parity-nav-inner > #nav-stats-parity {
+        grid-column: 2;
+        justify-self: center;
+    }
+    .parity-nav-inner > .nav-actions {
+        grid-column: 3;
+        justify-self: end;
+    }
     .parity-nav-filters {
         display: flex;
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
+    }
+    @media (max-width: 1020px) {
+        .parity-nav-inner {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 12px;
+        }
     }
     .weekly-shell {
         max-width: 1428px;
@@ -1971,7 +1993,7 @@ body.is-embedded .container {
         </div>
     </header>
     <nav class="nav">
-        <div class="nav-inner">
+        <div class="nav-inner parity-nav-inner">
             <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">13</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">1321</strong><span>Total Gaps Across Languages</span></div>
