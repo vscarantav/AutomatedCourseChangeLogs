@@ -303,7 +303,12 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("Missing in Portuguese", parity_section)
         self.assertIn("Extra in Portuguese", parity_section)
         self.assertIn("Different Content", parity_section)
+        # Different Content section badge shows total discrepancies (2), not item count (1)
+        diff_section = parity_section.split('class="parity-section-group parity-section-diff"', 1)[1]
+        self.assertIn('<span class="parity-section-count">2</span>', diff_section.split("</summary>", 1)[0])
         self.assertIn('<details class="parity-aligned-section">', parity_section)
+        aligned_summary = parity_section.split('<details class="parity-aligned-section">', 1)[1].split("</summary>", 1)[0]
+        self.assertNotIn("parity-section-count", aligned_summary)
         # Verify section ordering: Missing in Portuguese -> Extra in Portuguese -> Different Content -> Aligned
         pos_missing = parity_section.find("Missing in Portuguese")
         pos_extra = parity_section.find("Extra in Portuguese")
@@ -312,6 +317,117 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertTrue(pos_missing < pos_extra < pos_diff < pos_aligned)
         self.assertNotIn("parity-stats-strip", parity_section)
         self.assertNotIn("class=\"parity-block\"", parity_section)
+
+    def test_parity_different_content_badge_shows_total_gaps_not_item_count(self):
+        parity = {
+            "en_code": "COMM150",
+            "pt_code": "COMM150-PT",
+            "matching_mode": "mixed",
+            "ai_qa_enabled": True,
+            "stats": {"actionable_findings": 8, "high_findings": 6, "medium_findings": 2},
+            "highlights": [],
+            "page_rows": [
+                {
+                    "category": "syllabus",
+                    "translation_id": "COMM150-SY-001",
+                    "en_title": "Syllabus",
+                    "pt_title": "Syllabus",
+                    "status": "drift",
+                    "detail": "3 discrepancies",
+                    "discrepancies": [
+                        {"location": "Sec 1", "english": "A", "portuguese": "B", "discrepancy_type": "Different Content", "description": "Diff 1"},
+                        {"location": "Sec 2", "english": "C", "portuguese": "[N/A]", "discrepancy_type": "Missing", "description": "Diff 2"},
+                        {"location": "Sec 3", "english": "D", "portuguese": "E", "discrepancy_type": "Extra", "description": "Diff 3"},
+                    ],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "COMM150-PG-001",
+                    "en_title": "Page 1",
+                    "pt_title": "Página 1",
+                    "status": "drift",
+                    "detail": "2 discrepancies",
+                    "discrepancies": [
+                        {"location": "Para 1", "english": "X", "portuguese": "Y", "discrepancy_type": "Different Content", "description": "Diff 4"},
+                        {"location": "Para 2", "english": "Z", "portuguese": "[N/A]", "discrepancy_type": "Missing", "description": "Diff 5"},
+                    ],
+                },
+                {
+                    "category": "rubric",
+                    "translation_id": "COMM150-RU-001",
+                    "en_title": "Rubric 1",
+                    "pt_title": "Rubrica 1",
+                    "status": "drift",
+                    "detail": "Criteria count differs (EN 4 vs PT 3).",
+                    "discrepancies": [],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "COMM150-PG-002",
+                    "en_title": "Missing Page",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "discrepancies": [],
+                },
+            ],
+            "items_without_translation_id": [
+                {"category": "page", "language": "PT", "title": "Sem ID", "url": ""},
+            ],
+        }
+        report = generate_standalone_parity_html_report("2026-12-28", parity)
+
+        def section_count(section_cls):
+            part = report.split(f'class="parity-section-group {section_cls}"', 1)[1]
+            summary = part.split("</summary>", 1)[0]
+            return summary.split('<span class="parity-section-count">', 1)[1].split("</span>", 1)[0]
+
+        # 3 + 2 + 1 (non-AI drift fallback) = 6 total gaps across 3 items
+        self.assertEqual(section_count("parity-section-diff"), "6")
+        self.assertEqual(section_count("parity-section-missing"), "1")
+        self.assertEqual(section_count("parity-section-extra"), "0")
+        self.assertEqual(section_count("parity-section-no-tid"), "1")
+        # Course header badge matches the exact sum of the four issue sections: 1 + 0 + 6 + 1 = 8
+        self.assertIn('<span class="parity-badge parity-high">8 gaps</span>', report)
+        self.assertIn('data-parity-gaps="8"', report)
+
+        # Even if stats.actionable_findings differs (e.g. 99), header badge matches displayed section sum
+        parity["stats"]["actionable_findings"] = 99
+        course = make_course(None, "COMM150", has_changes=False)
+        course["en_pt_parity"] = parity
+        aligned_course = make_course(None, "BUS105", has_changes=False)
+        aligned_course["en_pt_parity"] = {
+            "en_code": "BUS105",
+            "pt_code": "BUS105-PT",
+            "matching_mode": "translation_id",
+            "stats": {"actionable_findings": 0, "high_findings": 0},
+            "highlights": [],
+            "page_rows": [
+                {
+                    "category": "page",
+                    "translation_id": "BUS105-PG-001",
+                    "en_title": "Home",
+                    "pt_title": "Início",
+                    "status": "aligned",
+                    "detail": "Aligned",
+                    "discrepancies": [],
+                }
+            ],
+            "items_without_translation_id": [],
+        }
+        weekly = generate_html_report("2026-12-28", [course, aligned_course])
+        parity_tab = weekly.split('id="parity-tab"', 1)[1]
+        self.assertIn('<span class="parity-badge parity-high">8 gaps</span>', parity_tab)
+        self.assertIn('data-parity-gaps="8"', parity_tab)
+        # Nav metrics include parity summary toggled on switchTab('parity-tab')
+        self.assertIn('id="nav-stats-changes"', weekly)
+        self.assertIn('id="nav-stats-parity"', weekly)
+        self.assertIn('<strong id="metric-parity-unmatched-courses">1</strong><span>Courses with Unmatched Items</span>', weekly)
+        self.assertIn('<strong id="metric-parity-total-gaps">8</strong><span>Total Gaps Across Languages</span>', weekly)
+        self.assertIn("const isParity = (tabId === 'parity-tab');", weekly)
+        # Standalone parity report also shows the same nav stats
+        self.assertIn('<strong id="metric-parity-unmatched-courses">1</strong><span>Courses with Unmatched Items</span>', report)
+        self.assertIn('<strong id="metric-parity-total-gaps">8</strong><span>Total Gaps Across Languages</span>', report)
 
     def test_standalone_parity_report_groups_all_canvas_item_types_and_removes_metric_cards(self):
         parity = {
@@ -422,7 +538,7 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertNotIn("ACCTG180 &rarr; ACCTG180-PT", body)
         self.assertIn('<details class="parity-aligned-section">', body)
 
-        # Multi-course standalone report renders a card for each course
+        # Multi-course standalone report renders a card for each course and program filter
         bus_parity = {
             "en_code": "BUS105",
             "pt_code": "BUS105-PT",
@@ -436,14 +552,66 @@ class HtmlReporterTests(unittest.TestCase):
         combined = generate_standalone_parity_html_report(
             "2026-12-18",
             [
-                {"parity": parity, "designer": "Ashley S."},
-                {"parity": bus_parity, "designer": "Ashley S."},
+                {"parity": parity, "designer": "Ashley S.", "programs": ["Applied Business Management"]},
+                {"parity": bus_parity, "designer": "Ashley S.", "programs": ["Applied Business Management", "Applied Health"]},
             ],
         )
         combined_body = combined.split("<body>", 1)[1]
         self.assertIn('<span class="course-name">ACCTG180</span>', combined_body)
         self.assertIn('<span class="course-name">BUS105</span>', combined_body)
         self.assertIn("As of December 18, 2026", combined_body)
+        self.assertIn('id="programFilter"', combined_body)
+        self.assertIn('<option value="all">Select Program</option>', combined_body)
+        self.assertIn('<option value="Applied Business Management">Applied Business Management</option>', combined_body)
+        self.assertIn('<option value="Applied Health">Applied Health</option>', combined_body)
+        self.assertNotIn('<option value="Software Development">', combined_body)
+        self.assertIn('data-programs="Applied Business Management"', combined_body)
+        self.assertIn('data-programs="Applied Business Management|Applied Health"', combined_body)
+        self.assertIn("function filterParityProgram()", combined)
+
+    def test_language_parity_tab_includes_program_filter_and_merges_pair_programs(self):
+        bus_en = make_course(None, "BUS105", has_changes=False)
+        bus_en["designer"] = "Ashley S."
+        bus_en["programs"] = ["Applied Business Management"]
+        bus_en["en_pt_parity"] = {
+            "en_code": "BUS105",
+            "pt_code": "BUS105-PT",
+            "matching_mode": "mixed",
+            "stats": {"actionable_findings": 1, "high_findings": 1},
+            "highlights": [],
+            "page_rows": [],
+        }
+        bus_pt = make_course(None, "BUS105-PT", has_changes=False)
+        bus_pt["designer"] = "Ashley S."
+        bus_pt["programs"] = ["Applied Business Management", "Applied Health"]
+        bus_pt["en_pt_parity"] = bus_en["en_pt_parity"]
+
+        cse_en = make_course(None, "CSE110", has_changes=False)
+        cse_en["designer"] = "Jen H."
+        cse_en["programs"] = ["Software Development"]
+        cse_en["en_pt_parity"] = {
+            "en_code": "CSE110",
+            "pt_code": "CSE110-PT",
+            "matching_mode": "translation_id",
+            "stats": {"actionable_findings": 0, "high_findings": 0},
+            "highlights": [],
+            "page_rows": [],
+        }
+
+        report = generate_html_report("2026-12-21", [bus_en, bus_pt, cse_en])
+        parity_section = report.split('id="parity-tab"')[1]
+        self.assertIn('id="parityProgramFilter"', parity_section)
+        self.assertIn('<option value="all">Select Program</option>', parity_section)
+        # Canonical ordering: Applied Business Management -> Software Development -> Applied Health
+        abm_pos = parity_section.index('<option value="Applied Business Management">')
+        sd_pos = parity_section.index('<option value="Software Development">')
+        ah_pos = parity_section.index('<option value="Applied Health">')
+        self.assertTrue(abm_pos < sd_pos < ah_pos)
+        self.assertNotIn('<option value="Graphic Design">', parity_section)
+        self.assertIn('data-programs="Applied Business Management|Applied Health"', parity_section)
+        self.assertIn('data-programs="Software Development"', parity_section)
+        self.assertIn("function filterParityCards(designerOverride)", report)
+        self.assertIn("filterParityCards(designer);", report)
 
     def test_raw_logs_by_course_sorts_by_impact(self):
         courses = [
@@ -536,6 +704,142 @@ class HtmlReporterTests(unittest.TestCase):
             self.assertNotIn("visual_template", body)
             self.assertNotIn("Test 11-18", body)
             self.assertIn('src="weekly_reports_index.js"', body)
+
+    def test_parity_ids_intentional_differences_fixed_modal_and_excel_export(self):
+        import tempfile
+        from html_reporter import write_reports_index_html
+
+        course = make_course(None, "COMM150", has_changes=False)
+        course["programs"] = ["Applied Business Management"]
+        course["en_pt_parity"] = {
+            "en_code": "COMM150",
+            "pt_code": "COMM150-PT",
+            "matching_mode": "translation_id",
+            "stats": {"actionable_findings": 3, "high_findings": 2},
+            "highlights": [],
+            "page_rows": [
+                {
+                    "id": "COMM150-001",
+                    "category": "page",
+                    "translation_id": "COMM150-PG-001",
+                    "en_title": "Missing Page",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "discrepancies": [],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "COMM150-PG-002",
+                    "en_title": "Syllabus Notes",
+                    "pt_title": "Notas do Plano",
+                    "en_url": "https://canvas.example.edu/courses/1/pages/notes",
+                    "pt_url": "https://canvas.example.edu/courses/2/pages/notes",
+                    "status": "drift",
+                    "detail": "2 discrepancies",
+                    "discrepancies": [
+                        {
+                            "id": "COMM150-002",
+                            "location": "Header 1",
+                            "english": "Open discrepancy",
+                            "portuguese": "Diferença aberta",
+                            "discrepancy_type": "Different Content",
+                            "description": "Needs translation update.",
+                            "intentional": False,
+                        },
+                        {
+                            "id": "COMM150-003",
+                            "location": "Header 2",
+                            "english": "US phone number",
+                            "portuguese": "Telefone do Brasil",
+                            "discrepancy_type": "Different Content",
+                            "description": "Localized phone number.",
+                            "intentional": True,
+                        },
+                    ],
+                },
+            ],
+            "items_without_translation_id": [],
+        }
+
+        fixed_summary = {
+            "has_baseline": True,
+            "previous_report_date": "2026-12-21",
+            "report_date": "2026-12-28",
+            "fixed_count": 2,
+            "fixed_items": [
+                {
+                    "id": "COMM150-003",
+                    "course": "COMM150",
+                    "page_title": "Syllabus Notes",
+                    "change_fixed": "Header 2: Localized phone number.",
+                    "resolution": "intentional",
+                    "designers": ["Test Designer"],
+                    "programs": ["Applied Business Management"],
+                },
+                {
+                    "id": "COMM150-009",
+                    "course": "COMM150",
+                    "page_title": "Week 1 Overview",
+                    "change_fixed": "Missing in Portuguese resolved",
+                    "resolution": "resolved",
+                    "designers": ["Test Designer"],
+                    "programs": ["Applied Business Management"],
+                },
+            ],
+        }
+
+        report = generate_html_report(
+            "2026-12-28",
+            [course],
+            parity_fixed_summary=fixed_summary,
+            parity_api_url="https://script.google.com/macros/s/test/exec",
+        )
+        parity_tab = report.split('id="parity-tab"', 1)[1]
+
+        # Discrepancy IDs rendered
+        self.assertIn("COMM150-001", parity_tab)
+        self.assertIn("COMM150-002", parity_tab)
+        self.assertIn("COMM150-003", parity_tab)
+
+        # Intentional Differences section exists and contains COMM150-003 (count=1),
+        # while Different Content contains only COMM150-002 (count=1), so total open gaps = 2 (1 missing + 1 open drift)
+        self.assertIn('class="parity-section-group parity-section-intentional"', parity_tab)
+        int_sec = parity_tab.split('class="parity-section-group parity-section-intentional"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('<span class="parity-section-count">1</span>', int_sec)
+        self.assertIn("COMM150-003", int_sec)
+        self.assertIn("checked", int_sec)
+
+        diff_sec = parity_tab.split('class="parity-section-group parity-section-diff"', 1)[1].split("parity-section-no-tid", 1)[0]
+        self.assertIn('<span class="parity-section-count">1</span>', diff_sec)
+        self.assertIn("COMM150-002", diff_sec)
+        self.assertNotIn("COMM150-003", diff_sec)
+
+        # Missing in Portuguese has NO intentional checkbox
+        missing_sec = parity_tab.split('class="parity-section-group parity-section-missing"', 1)[1].split("parity-section-extra", 1)[0]
+        self.assertNotIn("parity-intentional-cb", missing_sec)
+
+        # Course header badge shows 2 active gaps (excluding intentional item) and has Export Excel button
+        self.assertIn('data-parity-gaps="2"', parity_tab)
+        self.assertIn("exportParityCourseExcel(event, &quot;COMM150&quot;)", parity_tab)
+
+        # Congratulations banner and minimalistic modal
+        self.assertIn("Congratulations! This week you fixed", parity_tab)
+        self.assertIn('id="parity-fixed-trigger"', parity_tab)
+        self.assertIn('id="parity-fixed-modal"', parity_tab)
+        self.assertIn("<th>Page</th>", parity_tab)
+        self.assertIn("<th>Change Fixed</th>", parity_tab)
+
+        # reports/index.html redirect helper
+        with tempfile.TemporaryDirectory() as tmp:
+            idx_html_path = write_reports_index_html(
+                tmp,
+                [{"filename": "report_2026-12-28.html", "full_date": "Dec 28, 2026"}],
+            )
+            with open(idx_html_path, "r", encoding="utf-8") as fh:
+                idx_content = fh.read()
+            self.assertIn('url=report_2026-12-28.html', idx_content)
+            self.assertIn('window.location.replace("report_2026-12-28.html")', idx_content)
 
 
 if __name__ == "__main__":

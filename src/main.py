@@ -11,11 +11,14 @@ from page_attributor import course_id_from_url
 from html_reporter import (
     build_weekly_reports_index,
     generate_html_report,
+    write_reports_index_html,
     write_weekly_reports_index_js,
 )
 from emailer import send_report
+from git_publisher import publish_reports_to_git
 from link_auditor import find_inaccessible_google_exports
 from parity_comparer import enrich_courses_with_en_pt_parity
+from parity_tracker import apply_parity_tracking, load_parity_state
 
 
 def snapshot_date_from_directory(directory_name):
@@ -39,7 +42,7 @@ def week_start_date(day=None):
     return day - datetime.timedelta(days=day.weekday())
 
 
-def main(courses=None):
+def main(courses=None, auto_publish=None):
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     config = load_config(root_dir)
     
@@ -133,14 +136,34 @@ def main(courses=None):
             course_data["inaccessible_google_exports"] = []
 
         course_data["designer"] = course.get("course_designer", "Unknown")
+        course_data["programs"] = list(course.get("programs") or [])
         courses_data.append(course_data)
 
     print("\nRunning EN/PT language parity audit (English is canon)...")
+    parity_state = load_parity_state(root_dir)
     try:
-        pairs = enrich_courses_with_en_pt_parity(courses_data, history_dir, history_paths=history_paths)
+        pairs = enrich_courses_with_en_pt_parity(
+            courses_data,
+            history_dir,
+            history_paths=history_paths,
+            parity_state=parity_state,
+            report_date=report_date,
+        )
         print(f"EN/PT parity compared {pairs} course pair(s).")
     except Exception as e:
         print(f"EN/PT parity enrichment failed: {e}")
+
+    parity_api_url = config.get("parity_intentional_api_url", "")
+    parity_api_token = config.get("parity_intentional_api_token", "")
+    tracking_result = apply_parity_tracking(
+        root_dir,
+        courses_data,
+        report_date,
+        state=parity_state,
+        api_url=parity_api_url,
+        api_token=parity_api_token,
+    )
+    parity_fixed_summary = tracking_result.get("fixed_summary")
         
     weekly_entries = build_weekly_reports_index(root_dir, current_date=report_date)
     full_report_html = generate_html_report(
@@ -148,6 +171,9 @@ def main(courses=None):
         courses_data,
         default_designer="all",
         available_reports=weekly_entries,
+        parity_fixed_summary=parity_fixed_summary,
+        parity_api_url=parity_api_url,
+        parity_api_token=parity_api_token,
     )
     
     reports_dir = os.path.join(root_dir, 'reports')
@@ -156,9 +182,26 @@ def main(courses=None):
     master_report_path = os.path.join(reports_dir, f"report_{report_date}.html")
     with open(master_report_path, 'w', encoding='utf-8') as f:
         f.write(full_report_html)
-    write_weekly_reports_index_js(root_dir, weekly_entries)
+    weekly_index_js_path = write_weekly_reports_index_js(root_dir, weekly_entries)
+    reports_index_html_path = write_reports_index_html(root_dir, weekly_entries)
         
     print(f"\nWeekly report saved to {master_report_path}")
+
+    should_publish = config.get("auto_git_push", True) if auto_publish is None else bool(auto_publish)
+    publish_paths = [
+        master_report_path,
+        weekly_index_js_path,
+        reports_index_html_path,
+        tracking_result.get("state_path"),
+        tracking_result.get("snapshot_path"),
+    ]
+    pub_result = publish_reports_to_git(
+        root_dir,
+        [p for p in publish_paths if p],
+        f"Publish weekly report for {report_date}",
+        enabled=should_publish,
+    )
+    print(f"GitHub Pages publish: {pub_result['message']}")
     
     # Send personalized emails to each designer (temp files only; not saved to reports/)
     unique_designers = {}
@@ -170,7 +213,14 @@ def main(courses=None):
             
     for designer_name, designer_email in unique_designers.items():
         print(f"\nGenerating personalized report for {designer_name}...")
-        designer_html = generate_html_report(report_date, courses_data, default_designer=designer_name)
+        designer_html = generate_html_report(
+            report_date,
+            courses_data,
+            default_designer=designer_name,
+            parity_fixed_summary=parity_fixed_summary,
+            parity_api_url=parity_api_url,
+            parity_api_token=parity_api_token,
+        )
         
         recipient = get_designer_recipient(designer_email)
         if not recipient:

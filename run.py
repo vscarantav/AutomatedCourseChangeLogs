@@ -60,6 +60,11 @@ if __name__ == '__main__':
         action="store_true",
         help="Force execution even if this week's report already exists."
     )
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        help="Generate reports without automatically committing and pushing to GitHub."
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--review-links", nargs="*", metavar="CODE",
                        help="Reopen pending reviews, or check and review selected courses without starting exports.")
@@ -95,7 +100,12 @@ if __name__ == '__main__':
             sys.exit(0)
         try:
             from term_report import run_term_report
-            run_term_report(root_dir, block=due_block, force=args.force)
+            run_term_report(
+                root_dir,
+                block=due_block,
+                force=args.force,
+                auto_publish=(False if args.no_push else None),
+            )
         finally:
             try:
                 import msvcrt
@@ -140,6 +150,7 @@ if __name__ == '__main__':
                 courses=selected_rows,
                 sample_size=args.sample,
                 force=args.force,
+                auto_publish=(False if args.no_push else None),
             )
         finally:
             try:
@@ -187,7 +198,11 @@ if __name__ == '__main__':
             term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
             if term_lock is not None:
                 try:
-                    run_term_report(root_dir, block=due_block)
+                    run_term_report(
+                        root_dir,
+                        block=due_block,
+                        auto_publish=(False if args.no_push else None),
+                    )
                 finally:
                     try:
                         import msvcrt
@@ -229,7 +244,10 @@ if __name__ == '__main__':
                 courses.extend(replacements)
         print("\nGenerating course change reports...")
         current = {row["course_code"]: row["course_url"] for row in available_courses(root_dir)}
-        main.main([row for row in courses if current.get(row["course_code"]) == row["course_url"]])
+        main.main(
+            [row for row in courses if current.get(row["course_code"]) == row["course_url"]],
+            auto_publish=(False if args.no_push else None),
+        )
         from term_report import is_term_report_due, run_term_report
         due_block = is_term_report_due(root_dir)
         if due_block is not None:
@@ -237,7 +255,11 @@ if __name__ == '__main__':
             term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
             if term_lock is not None:
                 try:
-                    run_term_report(root_dir, block=due_block)
+                    run_term_report(
+                        root_dir,
+                        block=due_block,
+                        auto_publish=(False if args.no_push else None),
+                    )
                 finally:
                     try:
                         import msvcrt

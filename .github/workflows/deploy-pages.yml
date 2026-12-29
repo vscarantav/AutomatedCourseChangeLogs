@@ -1,0 +1,83 @@
+name: Deploy Reports to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "reports/**"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assemble clean GitHub Pages site from reports/
+        run: |
+          mkdir -p _site
+          # Copy weekly & term HTML reports, index landing page, JS indexes, and image assets
+          shopt -s nullglob
+          for f in \
+            reports/index.html \
+            reports/report_*.html \
+            reports/term_report_*.html \
+            reports/weekly_reports_index.js \
+            reports/term_reports_index.js \
+            reports/*.png \
+            reports/*.jpg \
+            reports/*.svg \
+            reports/*.ico; do
+            cp "$f" _site/
+          done
+
+          # Guarantee a landing index.html redirecting to the newest weekly report
+          if [ ! -f _site/index.html ]; then
+            latest=$(ls -1 _site/report_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].html 2>/dev/null | sort | tail -n 1 || true)
+            if [ -n "$latest" ]; then
+              latest_base=$(basename "$latest")
+              cat > _site/index.html <<EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta http-equiv="refresh" content="0; url=${latest_base}">
+            <title>Weekly Course Changes Report</title>
+            <script>window.location.replace(${latest_base@Q});</script>
+          </head>
+          <body>
+            <p>Redirecting to the latest report: <a href="${latest_base}">${latest_base}</a></p>
+          </body>
+          </html>
+          EOF
+            fi
+          fi
+
+          # Disable Jekyll so underscore-prefixed or raw HTML/JS assets are served verbatim
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

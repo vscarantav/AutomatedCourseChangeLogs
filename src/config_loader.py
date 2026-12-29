@@ -24,6 +24,11 @@ def load_config(root_dir: str):
         # Teams transport emails have a separate, explicit enable switch.
         "teams_transport_enabled": _env_flag("TEAMS_TRANSPORT_ENABLED", False),
         "teams_test_recipient": os.getenv("TEAMS_TEST_RECIPIENT"),
+        # Shared persistence for Language Parity "Intentional Differences" (e.g. Google Apps Script Web App URL)
+        "parity_intentional_api_url": (os.getenv("PARITY_INTENTIONAL_API_URL") or "").strip(),
+        "parity_intentional_api_token": (os.getenv("PARITY_INTENTIONAL_API_TOKEN") or "").strip(),
+        # Automatic git commit & push after generating reports for GitHub Pages
+        "auto_git_push": _env_flag("AUTO_GIT_PUSH", True),
         "courses": []
     }
     

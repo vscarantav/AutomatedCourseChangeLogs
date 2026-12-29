@@ -1125,22 +1125,54 @@ def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url
     return base_url
 
 
-def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> dict:
+def _run_ai_qa_on_pairs(
+    pairs: list,
+    ai_auditor: Optional[Callable] = None,
+    *,
+    en_code: str = "",
+    parity_state: Optional[dict] = None,
+    report_date: Optional[str] = None,
+) -> dict:
     """
     Run Gemini Localization QA across matched (en, pt) Canvas item pairs concurrently.
+    When ``parity_state`` is provided, unchanged EN/PT item pairs reuse cached AI
+    discrepancies so Discrepancy IDs remain 100% stable across weeks.
     Returns a mapping from id(en) -> QA result dict.
     """
     if not pairs:
         return {}
+
+    from parity_tracker import (
+        ai_cache_key,
+        content_pair_hash,
+        get_cached_ai_qa,
+        store_cached_ai_qa,
+    )
+
+    results = {}
+    to_audit = []
+    for en, pt in pairs:
+        tid = en.translation_id or pt.translation_id
+        en_content = en.raw_content or _read_text_file(en.content_path or en.path)
+        pt_content = pt.raw_content or _read_text_file(pt.content_path or pt.path)
+        cache_k = ai_cache_key(en_code, en.kind, tid, en.title, pt.title) if parity_state is not None else ""
+        pair_hash = content_pair_hash(en_content, pt_content) if parity_state is not None else ""
+        if parity_state is not None:
+            cached = get_cached_ai_qa(parity_state, cache_k, pair_hash)
+            if cached is not None:
+                results[id(en)] = cached
+                continue
+        to_audit.append((en, pt, tid, en_content, pt_content, cache_k, pair_hash))
+
+    if not to_audit:
+        return results
+
     if ai_auditor is None:
         from ai_summarizer import audit_page_localization_parity
         ai_auditor = audit_page_localization_parity
 
-    def _audit_one(pair):
-        en, pt = pair
-        tid = en.translation_id or pt.translation_id
-        en_content = en.raw_content or _read_text_file(en.content_path or en.path)
-        pt_content = pt.raw_content or _read_text_file(pt.content_path or pt.path)
+    def _audit_one(entry):
+        en, pt, tid, en_content, pt_content, cache_k, pair_hash = entry
         try:
             res = ai_auditor(
                 en_html=en_content,
@@ -1159,18 +1191,21 @@ def _run_ai_qa_on_pairs(pairs: list, ai_auditor: Optional[Callable] = None) -> d
                 pt_title=pt.title,
                 translation_id=tid,
             )
-        return id(en), res
+        return id(en), cache_k, pair_hash, res
 
-    results = {}
-    max_workers = min(8, len(pairs))
+    max_workers = min(8, len(to_audit))
     if max_workers <= 1:
-        for pair in pairs:
-            key, res = _audit_one(pair)
+        for entry in to_audit:
+            key, cache_k, pair_hash, res = _audit_one(entry)
             results[key] = res
+            if parity_state is not None:
+                store_cached_ai_qa(parity_state, cache_k, pair_hash, res, report_date=report_date)
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for key, res in executor.map(_audit_one, pairs):
+            for key, cache_k, pair_hash, res in executor.map(_audit_one, to_audit):
                 results[key] = res
+                if parity_state is not None:
+                    store_cached_ai_qa(parity_state, cache_k, pair_hash, res, report_date=report_date)
     return results
 
 
@@ -1184,6 +1219,8 @@ def compare_snapshots(
     en_course_url: str = "",
     pt_course_url: str = "",
     resolve_canvas_urls: bool = False,
+    parity_state: Optional[dict] = None,
+    report_date: Optional[str] = None,
 ) -> ParityReport:
     findings = []
     page_rows = []
@@ -1284,7 +1321,17 @@ def compare_snapshots(
             for en, pt in grp:
                 if en.translation_id or pt.translation_id:
                     ai_targets.append((en, pt))
-    ai_results_by_en = _run_ai_qa_on_pairs(ai_targets, ai_auditor=ai_auditor) if ai_targets else {}
+    ai_results_by_en = (
+        _run_ai_qa_on_pairs(
+            ai_targets,
+            ai_auditor=ai_auditor,
+            en_code=en_code,
+            parity_state=parity_state,
+            report_date=report_date,
+        )
+        if ai_targets
+        else {}
+    )
 
     structural_drift_count = 0
     ai_pages_checked = 0
@@ -2181,6 +2228,8 @@ def compare_course_pair(
     pt_course_url: str = "",
     resolve_canvas_urls: bool = False,
     history_paths: Optional[dict] = None,
+    parity_state: Optional[dict] = None,
+    report_date: Optional[str] = None,
 ) -> ParityReport:
     pt_code = pt_code or f"{en_code}-PT"
     en_dir = history_paths[en_code] if history_paths is not None else os.path.join(history_dir, en_code)
@@ -2201,6 +2250,8 @@ def compare_course_pair(
         en_course_url=en_course_url,
         pt_course_url=pt_course_url,
         resolve_canvas_urls=resolve_canvas_urls,
+        parity_state=parity_state,
+        report_date=report_date,
     )
 
 
@@ -2305,6 +2356,8 @@ def enrich_courses_with_en_pt_parity(
     use_ai: bool = True,
     ai_auditor: Optional[Callable] = None,
     history_paths: Optional[dict] = None,
+    parity_state: Optional[dict] = None,
+    report_date: Optional[str] = None,
 ) -> int:
     """
     Attach compact EN/PT parity summaries to EN and PT course rows.
@@ -2352,6 +2405,8 @@ def enrich_courses_with_en_pt_parity(
                 pt_course_url=pt_course_url,
                 resolve_canvas_urls=use_ai,
                 history_paths=history_paths,
+                parity_state=parity_state,
+                report_date=report_date,
             )
             compact = parity_report_to_compact(report)
         except FileNotFoundError as exc:

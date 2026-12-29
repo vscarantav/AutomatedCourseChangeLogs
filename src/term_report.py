@@ -21,6 +21,7 @@ from block_history import (
 )
 from course_links import available_courses, history_directory
 from differ import generate_diff_data
+from git_publisher import publish_reports_to_git
 from html_reporter import generate_term_html_report
 from imscc_handler import extract_imscc
 from term_schedule import (
@@ -216,6 +217,7 @@ def run_term_report(
     day: Optional[datetime.date] = None,
     keep_blocks: int = DEFAULT_RETENTION_BLOCKS,
     fetcher=None,
+    auto_publish: Optional[bool] = None,
 ) -> Optional[str]:
     """
     Generate a standalone Term Master-vs-Master HTML report saved to reports/.
@@ -413,8 +415,17 @@ def run_term_report(
         available_reports=sidebar_entries,
     )
     _write_text_atomic(output_path, html_output)
-    write_term_reports_index_js(root_dir, sidebar_entries)
+    term_index_path = write_term_reports_index_js(root_dir, sidebar_entries)
     print(f"\nTerm report saved to {output_path}")
+
+    if not is_sample:
+        pub_result = publish_reports_to_git(
+            root_dir,
+            [output_path, term_index_path],
+            f"Publish Term report for {current_block_label}",
+            enabled=auto_publish,
+        )
+        print(f"GitHub Pages publish: {pub_result['message']}")
 
     if prune_after:
         removed = prune_block_history(

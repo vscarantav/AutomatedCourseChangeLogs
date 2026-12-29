@@ -8,7 +8,20 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+from parity_client_assets import build_parity_client_js
+
+
 ASSETS_DIR = Path(__file__).with_name("assets")
+CANONICAL_PROGRAMS = (
+    "Applied Business Management",
+    "Software Development",
+    "Applied Health",
+    "Family and Human Services",
+    "Family History",
+    "Graphic Design",
+    "TEFL",
+    "General Education",
+)
 MOJIBAKE_MARKERS = ("Ã", "Â", "â", "ï", "ð")
 MOJIBAKE_SEQUENCE_RE = re.compile(
     r"(?:Ã(?=[\x80-\xBFƒÂ])|â(?=[\x80-\xBF€ž™œ])|"
@@ -176,6 +189,28 @@ def generate_impact_badge_html(impact, lang="en"):
     )
 
 
+def _ordered_program_options(program_lists):
+    """Return distinct programs ordered canonically, falling back to CANONICAL_PROGRAMS."""
+    present_programs = set()
+    for programs in program_lists:
+        for p in (programs or []):
+            text = str(p).strip()
+            if text:
+                present_programs.add(text)
+    ordered = [p for p in CANONICAL_PROGRAMS if p in present_programs] + sorted(
+        p for p in present_programs if p not in CANONICAL_PROGRAMS
+    )
+    return ordered if ordered else list(CANONICAL_PROGRAMS)
+
+
+def _format_programs_attr(programs):
+    """Format a course's program list into a pipe-delimited HTML attribute value."""
+    cleaned = list(dict.fromkeys(
+        str(p).strip() for p in (programs or []) if str(p).strip()
+    ))
+    return html.escape("|".join(cleaned), quote=True)
+
+
 def parity_matching_mode_badge(matching_mode):
     mode = str(matching_mode or "legacy_heuristic")
     if mode == "translation_id":
@@ -273,7 +308,7 @@ def _classify_highlight_status(item):
     return "drift"
 
 
-def _render_parity_qa_item(row, section_kind):
+def _render_parity_qa_item(row, section_kind, course_code=""):
     cat_badge = parity_category_badge(row.get("category", "page"))
     raw_en_t = str(row.get("en_title") or "")
     raw_pt_t = str(row.get("pt_title") or "")
@@ -282,16 +317,20 @@ def _render_parity_qa_item(row, section_kind):
     en_url = str(row.get("en_url") or "")
     pt_url = str(row.get("pt_url") or "")
     discrepancies = row.get("discrepancies") or []
+    item_id = str(row.get("id") or "")
+    id_badge = f"<span class='parity-disc-id'>{html.escape(item_id)}</span>" if item_id else ""
+    page_key = html.escape(str(row.get("page_key") or item_id or raw_en_t or raw_pt_t), quote=True)
+    course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
 
     if section_kind == "missing_pt":
         pill = "<span class='parity-status-pill parity-status-missing_pt'>Missing in PT</span>"
-        title_html = f"{cat_badge}<strong>{en_t}</strong>"
+        title_html = f"{id_badge}{cat_badge}<strong>{en_t}</strong>"
         loc_html = _build_location_cell_html(raw_en_t, "", en_url, "")
         detail_txt = html.escape(str(row.get("detail") or "EN item is missing in PT."))
         body_html = f"<div style='color: var(--audit-red); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
     elif section_kind == "extra_pt":
         pill = "<span class='parity-status-pill parity-status-extra_pt'>Extra in PT</span>"
-        title_html = f"{cat_badge}<strong>{pt_t}</strong>"
+        title_html = f"{id_badge}{cat_badge}<strong>{pt_t}</strong>"
         loc_html = _build_location_cell_html("", raw_pt_t, "", pt_url)
         detail_txt = html.escape(str(row.get("detail") or "PT item has no EN counterpart."))
         body_html = f"<div style='color: var(--audit-navy-2); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
@@ -309,6 +348,9 @@ def _render_parity_qa_item(row, section_kind):
             rowspan_attr = f" rowspan='{cnt}'" if cnt > 1 else ""
             disc_rows = []
             for idx_d, d in enumerate(discrepancies):
+                disc_id = str(d.get("id") or "")
+                disc_id_js = html.escape(json.dumps(disc_id), quote=True)
+                safe_disc_id = html.escape(disc_id)
                 sub_loc = html.escape(str(d.get("location") or ""))
                 en_snip = html.escape(str(d.get("english") or "[N/A]"))
                 pt_snip = html.escape(str(d.get("portuguese") or "[N/A]"))
@@ -325,12 +367,18 @@ def _render_parity_qa_item(row, section_kind):
                     else ""
                 )
                 disc_rows.append(
-                    "<tr>"
+                    f"<tr data-disc-id='{safe_disc_id}'>"
                     f"{loc_td}"
+                    f"<td><span class='parity-disc-id'>{safe_disc_id}</span></td>"
                     f"<td class='parity-snippet'>{en_snip}</td>"
                     f"<td class='parity-snippet'>{pt_snip}</td>"
                     f"<td>{d_badge}</td>"
                     f"<td>{desc_cell}</td>"
+                    f"<td class='parity-intentional-cell'>"
+                    f"<input type='checkbox' class='parity-intentional-cb' "
+                    f"aria-label='Mark {safe_disc_id} as intentional difference' "
+                    f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
+                    f"</td>"
                     "</tr>"
                 )
             body_html = f"""
@@ -339,10 +387,12 @@ def _render_parity_qa_item(row, section_kind):
                     <thead>
                         <tr>
                             <th>Location</th>
+                            <th>ID</th>
                             <th>English (Canon)</th>
                             <th>Portuguese (Translated)</th>
                             <th>Discrepancy Type</th>
                             <th>Description</th>
+                            <th>Intentional</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -355,7 +405,15 @@ def _render_parity_qa_item(row, section_kind):
             pill = "<span class='parity-status-pill parity-status-drift'>Different Content</span>"
             loc_html = _build_location_cell_html(raw_en_t, raw_pt_t, en_url, pt_url)
             detail_txt = html.escape(str(row.get("detail") or "Content differs between EN and PT."))
-            body_html = f"<div style='font-size: 0.88rem;'>{loc_html}<div style='margin-top: 6px;'>{detail_txt}</div></div>"
+            disc_id_js = html.escape(json.dumps(item_id), quote=True)
+            body_html = (
+                f"<div style='font-size: 0.88rem;'>{loc_html}"
+                f"<div style='margin-top: 6px;'>{id_badge} {detail_txt}</div>"
+                f"<label class='parity-intentional-inline'>"
+                f"<input type='checkbox' class='parity-intentional-cb' "
+                f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\"> "
+                f"Mark as intentional difference</label></div>"
+            )
     elif section_kind == "no_tid":
         lang = str(row.get("language") or "EN").upper()
         is_pt = lang == "PT"
@@ -368,7 +426,7 @@ def _render_parity_qa_item(row, section_kind):
         safe_title = html.escape(raw_title or "—")
         item_url = str(row.get("url") or (row.get("pt_url") if is_pt else row.get("en_url")) or "")
         pill = "<span class='parity-status-pill parity-status-no_tid'>No Translation ID</span>"
-        title_html = f"{cat_badge}{lang_tag}<strong>{safe_title}</strong>"
+        title_html = f"{id_badge}{cat_badge}{lang_tag}<strong>{safe_title}</strong>"
         loc_html = (
             _build_location_cell_html("", raw_title, "", item_url)
             if is_pt
@@ -394,7 +452,7 @@ def _render_parity_qa_item(row, section_kind):
 
     return f"""
     <details class="parity-page-qa-item">
-        <summary>
+        <summary data-page-key="{page_key}">
             <span class="parity-page-qa-title">
                 {title_html}
             </span>
@@ -407,10 +465,93 @@ def _render_parity_qa_item(row, section_kind):
     """
 
 
-def generate_en_pt_parity_html(parity, compact=False):
-    """Render EN-canon vs PT language parity audit grouped into three issue sections plus a collapsed Aligned section."""
-    if not parity:
-        return ""
+def _render_intentional_table_html(intentional_items, course_code=""):
+    if not intentional_items:
+        return "<p class='parity-section-empty'>No differences have been marked as intentional.</p>"
+    course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
+    rows_html = []
+    for d in intentional_items:
+        disc_id = str(d.get("id") or "")
+        safe_id = html.escape(disc_id)
+        disc_id_js = html.escape(json.dumps(disc_id), quote=True)
+        loc_html = _build_location_cell_html(
+            d.get("en_title") or "",
+            d.get("pt_title") or "",
+            d.get("en_url") or "",
+            d.get("pt_url") or "",
+        )
+        sub_loc = html.escape(str(d.get("location") or ""))
+        en_snip = html.escape(str(d.get("english") or "[N/A]"))
+        pt_snip = html.escape(str(d.get("portuguese") or "[N/A]"))
+        d_badge = parity_discrepancy_badge(d.get("discrepancy_type"))
+        desc = html.escape(str(d.get("description") or d.get("detail") or ""))
+        desc_cell = (
+            f"<div class='parity-row-element'>{sub_loc}</div><div>{desc}</div>"
+            if sub_loc
+            else desc
+        )
+        rows_html.append(
+            f"<tr data-disc-id='{safe_id}'>"
+            f"<td class='parity-location-merged'>{loc_html}</td>"
+            f"<td><span class='parity-disc-id'>{safe_id}</span></td>"
+            f"<td class='parity-snippet'>{en_snip}</td>"
+            f"<td class='parity-snippet'>{pt_snip}</td>"
+            f"<td>{d_badge}</td>"
+            f"<td>{desc_cell}</td>"
+            f"<td class='parity-intentional-cell'>"
+            f"<input type='checkbox' class='parity-intentional-cb' checked "
+            f"aria-label='Unmark {safe_id} as intentional difference' "
+            f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
+            f"</td>"
+            "</tr>"
+        )
+    return f"""
+    <div class="parity-table-wrap">
+        <table class="parity-table">
+            <thead>
+                <tr>
+                    <th>Location</th>
+                    <th>ID</th>
+                    <th>English (Canon)</th>
+                    <th>Portuguese (Translated)</th>
+                    <th>Discrepancy Type</th>
+                    <th>Description</th>
+                    <th>Intentional</th>
+                </tr>
+            </thead>
+            <tbody>
+                {"".join(rows_html)}
+            </tbody>
+        </table>
+    </div>
+    """
+
+
+def _section_gap_count(rows_list, kind):
+    if kind == "drift":
+        return sum(len(r.get("discrepancies") or []) or 1 for r in rows_list)
+    return len(rows_list)
+
+
+def _partition_parity_sections(parity):
+    """Partition a parity dict into the exact sections rendered in the report,
+    ensuring every discrepancy has an ID and splitting intentional Different Content items."""
+    en_code = str(parity.get("en_code") or "COURSE").strip().upper()
+    prefix = re.sub(r"[^A-Za-z0-9]", "", en_code) or "COURSE"
+    fallback_counter = [0]
+    used_ids = set()
+
+    def _ensure_id(existing_id):
+        val = str(existing_id or "").strip()
+        if val:
+            used_ids.add(val)
+            return val
+        while True:
+            fallback_counter[0] += 1
+            cand = f"{prefix}-{fallback_counter[0]:03d}"
+            if cand not in used_ids:
+                used_ids.add(cand)
+                return cand
 
     page_rows = parity.get("page_rows") or []
     highlight_items = parity.get("highlights") or []
@@ -442,6 +583,7 @@ def generate_en_pt_parity_html(parity, compact=False):
             continue
         represented_keys.add(key)
         combined_rows.append({
+            "id": item.get("id") or "",
             "category": norm_cat,
             "translation_id": tid,
             "en_title": item.get("en_title") or "",
@@ -470,7 +612,7 @@ def generate_en_pt_parity_html(parity, compact=False):
 
     missing_pt_rows = []
     extra_pt_rows = []
-    diff_content_rows = []
+    raw_diff_rows = []
     aligned_rows = []
 
     for row in combined_rows:
@@ -481,39 +623,107 @@ def generate_en_pt_parity_html(parity, compact=False):
         elif status == "extra_pt":
             extra_pt_rows.append(row)
         elif status == "drift" or discrepancies:
-            diff_content_rows.append(row)
+            raw_diff_rows.append(row)
         else:
             aligned_rows.append(row)
 
     missing_pt_rows.sort(key=_row_sort_key)
     extra_pt_rows.sort(key=_row_sort_key)
-    diff_content_rows.sort(key=_row_sort_key)
+    raw_diff_rows.sort(key=_row_sort_key)
     aligned_rows.sort(key=_row_sort_key)
 
-    def _render_section(section_cls, title, rows_list, kind, empty_msg):
-        if rows_list:
-            content = "".join(_render_parity_qa_item(r, kind) for r in rows_list)
+    # Pre-seed used_ids with any tracker-assigned IDs so fallback IDs never collide
+    for r in missing_pt_rows + extra_pt_rows + raw_diff_rows:
+        if r.get("id"):
+            used_ids.add(str(r["id"]).strip())
+        for d in (r.get("discrepancies") or []):
+            if d.get("id"):
+                used_ids.add(str(d["id"]).strip())
+    for item in (parity.get("items_without_translation_id") or []):
+        if item.get("id"):
+            used_ids.add(str(item["id"]).strip())
+
+    # Ensure IDs on missing & extra rows
+    for r in missing_pt_rows:
+        r["id"] = _ensure_id(r.get("id"))
+    for r in extra_pt_rows:
+        r["id"] = _ensure_id(r.get("id"))
+
+    # Split Different Content into open vs Intentional Differences while collecting flat client items
+    diff_content_rows = []
+    intentional_items = []
+    all_diff_client_items = []
+
+    for idx_r, row in enumerate(raw_diff_rows):
+        cat = _normalize_parity_category(row.get("category", "page"))
+        page_key = f"{cat}|{str(row.get('en_title') or '').strip().lower()}|{str(row.get('pt_title') or '').strip().lower()}|{idx_r}"
+        discrepancies = row.get("discrepancies") or []
+        if discrepancies:
+            open_discs = []
+            for d in discrepancies:
+                d_copy = dict(d)
+                d_copy["id"] = _ensure_id(d_copy.get("id"))
+                is_int = bool(d_copy.get("intentional"))
+                flat = {
+                    "id": d_copy["id"],
+                    "page_key": page_key,
+                    "category": cat,
+                    "en_title": str(row.get("en_title") or ""),
+                    "pt_title": str(row.get("pt_title") or ""),
+                    "en_url": str(row.get("en_url") or ""),
+                    "pt_url": str(row.get("pt_url") or ""),
+                    "location": str(d_copy.get("location") or ""),
+                    "english": str(d_copy.get("english") or "[N/A]"),
+                    "portuguese": str(d_copy.get("portuguese") or "[N/A]"),
+                    "discrepancy_type": str(d_copy.get("discrepancy_type") or "Different Content"),
+                    "description": str(d_copy.get("description") or ""),
+                    "detail": str(row.get("detail") or ""),
+                    "has_table_detail": True,
+                    "intentional": is_int,
+                }
+                all_diff_client_items.append(flat)
+                if is_int:
+                    intentional_items.append(flat)
+                else:
+                    open_discs.append(d_copy)
+            if open_discs:
+                row_copy = dict(row)
+                row_copy["page_key"] = page_key
+                row_copy["discrepancies"] = open_discs
+                diff_content_rows.append(row_copy)
         else:
-            content = f"<p class='parity-section-empty'>{html.escape(empty_msg)}</p>"
-        return f"""
-        <details class="parity-section-group {section_cls}">
-            <summary class="parity-section-header">
-                <span class="parity-section-title">{html.escape(title)}</span>
-                <span class="parity-section-meta">
-                    <span class="parity-section-count">{len(rows_list)}</span>
-                    <span class="parity-section-chevron" aria-hidden="true">&#9660;</span>
-                </span>
-            </summary>
-            <div class="parity-section-body">
-                {content}
-            </div>
-        </details>
-        """
+            row_copy = dict(row)
+            row_copy["id"] = _ensure_id(row_copy.get("id"))
+            row_copy["page_key"] = page_key
+            is_int = bool(row_copy.get("intentional"))
+            flat = {
+                "id": row_copy["id"],
+                "page_key": page_key,
+                "category": cat,
+                "en_title": str(row_copy.get("en_title") or ""),
+                "pt_title": str(row_copy.get("pt_title") or ""),
+                "en_url": str(row_copy.get("en_url") or ""),
+                "pt_url": str(row_copy.get("pt_url") or ""),
+                "location": "",
+                "english": "[N/A]",
+                "portuguese": "[N/A]",
+                "discrepancy_type": "Different Content",
+                "description": str(row_copy.get("detail") or "Content differs between EN and PT."),
+                "detail": str(row_copy.get("detail") or ""),
+                "has_table_detail": False,
+                "intentional": is_int,
+            }
+            all_diff_client_items.append(flat)
+            if is_int:
+                intentional_items.append(flat)
+            else:
+                diff_content_rows.append(row_copy)
 
     no_tid_rows = []
     if "items_without_translation_id" in parity:
         for item in parity.get("items_without_translation_id") or []:
             no_tid_rows.append({
+                "id": _ensure_id(item.get("id")),
                 "category": _normalize_parity_category(item.get("category", "page")),
                 "language": str(item.get("language") or "EN").upper(),
                 "title": item.get("title") or "",
@@ -530,6 +740,7 @@ def generate_en_pt_parity_html(parity, compact=False):
                 if key not in seen_no_tid:
                     seen_no_tid.add(key)
                     no_tid_rows.append({
+                        "id": _ensure_id(""),
                         "category": cat,
                         "language": "EN",
                         "title": row.get("en_title") or "",
@@ -540,6 +751,7 @@ def generate_en_pt_parity_html(parity, compact=False):
                 if key not in seen_no_tid:
                     seen_no_tid.add(key)
                     no_tid_rows.append({
+                        "id": _ensure_id(""),
                         "category": cat,
                         "language": "PT",
                         "title": row.get("pt_title") or "",
@@ -553,6 +765,135 @@ def generate_en_pt_parity_html(parity, compact=False):
             str(r.get("title") or "").lower(),
         )
     )
+
+    total_gaps = (
+        _section_gap_count(missing_pt_rows, "missing_pt")
+        + _section_gap_count(extra_pt_rows, "extra_pt")
+        + _section_gap_count(diff_content_rows, "drift")
+        + _section_gap_count(no_tid_rows, "no_tid")
+    )
+
+    client_data = {
+        "en_code": en_code,
+        "missing_items": [
+            {
+                "id": r.get("id") or "",
+                "category": _normalize_parity_category(r.get("category", "page")),
+                "en_title": str(r.get("en_title") or ""),
+                "en_url": str(r.get("en_url") or ""),
+                "detail": str(r.get("detail") or "EN item is missing in PT."),
+            }
+            for r in missing_pt_rows
+        ],
+        "extra_items": [
+            {
+                "id": r.get("id") or "",
+                "category": _normalize_parity_category(r.get("category", "page")),
+                "pt_title": str(r.get("pt_title") or ""),
+                "pt_url": str(r.get("pt_url") or ""),
+                "detail": str(r.get("detail") or "PT item has no EN counterpart."),
+            }
+            for r in extra_pt_rows
+        ],
+        "diff_items": all_diff_client_items,
+        "no_tid_items": [
+            {
+                "id": r.get("id") or "",
+                "language": str(r.get("language") or "EN"),
+                "category": _normalize_parity_category(r.get("category", "page")),
+                "title": str(r.get("title") or ""),
+                "url": str(r.get("url") or ""),
+            }
+            for r in no_tid_rows
+        ],
+        "aligned_items": [
+            {
+                "category": _normalize_parity_category(r.get("category", "page")),
+                "en_title": str(r.get("en_title") or ""),
+                "pt_title": str(r.get("pt_title") or ""),
+                "en_url": str(r.get("en_url") or ""),
+                "pt_url": str(r.get("pt_url") or ""),
+                "detail": str(r.get("detail") or "Aligned"),
+            }
+            for r in aligned_rows
+        ],
+    }
+
+    return {
+        "missing_pt_rows": missing_pt_rows,
+        "extra_pt_rows": extra_pt_rows,
+        "diff_content_rows": diff_content_rows,
+        "intentional_items": intentional_items,
+        "no_tid_rows": no_tid_rows,
+        "aligned_rows": aligned_rows,
+        "total_gaps": total_gaps,
+        "has_rows": bool(combined_rows or no_tid_rows),
+        "client_data": client_data,
+    }
+
+
+def parity_display_gap_count(parity):
+    """Return the course header gap total matching the sum of displayed issue sections."""
+    if not parity:
+        return 0
+    sections = _partition_parity_sections(parity)
+    if sections["has_rows"]:
+        return sections["total_gaps"]
+    stats = parity.get("stats") or {}
+    return int(stats.get("actionable_findings") or 0)
+
+
+def generate_en_pt_parity_html(parity, compact=False):
+    """Render EN-canon vs PT language parity audit grouped into issue sections,
+    Intentional Differences, and a collapsed Aligned section."""
+    if not parity:
+        return ""
+
+    course_code = str(parity.get("en_code") or "COURSE").strip().upper()
+    sections = _partition_parity_sections(parity)
+    missing_pt_rows = sections["missing_pt_rows"]
+    extra_pt_rows = sections["extra_pt_rows"]
+    diff_content_rows = sections["diff_content_rows"]
+    intentional_items = sections["intentional_items"]
+    no_tid_rows = sections["no_tid_rows"]
+    aligned_rows = sections["aligned_rows"]
+
+    def _render_section(section_cls, title, rows_list, kind, empty_msg):
+        if rows_list:
+            content = "".join(_render_parity_qa_item(r, kind, course_code=course_code) for r in rows_list)
+        else:
+            content = f"<p class='parity-section-empty'>{html.escape(empty_msg)}</p>"
+        gap_count = _section_gap_count(rows_list, kind)
+        return f"""
+        <details class="parity-section-group {section_cls}">
+            <summary class="parity-section-header">
+                <span class="parity-section-title">{html.escape(title)}</span>
+                <span class="parity-section-meta">
+                    <span class="parity-section-count">{gap_count}</span>
+                    <span class="parity-section-chevron" aria-hidden="true">&#9660;</span>
+                </span>
+            </summary>
+            <div class="parity-section-body">
+                {content}
+            </div>
+        </details>
+        """
+
+    intentional_body = _render_intentional_table_html(intentional_items, course_code=course_code)
+    intentional_section_html = f"""
+        <details class="parity-section-group parity-section-intentional">
+            <summary class="parity-section-header">
+                <span class="parity-section-title">Intentional Differences</span>
+                <span class="parity-section-meta">
+                    <span class="parity-section-count">{len(intentional_items)}</span>
+                    <span class="parity-section-chevron" aria-hidden="true">&#9660;</span>
+                </span>
+            </summary>
+            <div class="parity-section-body">
+                {intentional_body}
+            </div>
+        </details>
+    """
 
     sections_html = [
         _render_section(
@@ -583,17 +924,19 @@ def generate_en_pt_parity_html(parity, compact=False):
             "no_tid",
             "All Canvas items have a Translation ID.",
         ),
+        intentional_section_html,
     ]
 
     if aligned_rows:
-        aligned_items_html = "".join(_render_parity_qa_item(r, "aligned") for r in aligned_rows)
+        aligned_items_html = "".join(
+            _render_parity_qa_item(r, "aligned", course_code=course_code) for r in aligned_rows
+        )
         sections_html.append(
             f"""
             <details class="parity-aligned-section">
                 <summary>
                     <span>Aligned</span>
                     <span class="parity-section-meta">
-                        <span class="parity-section-count">{len(aligned_rows)}</span>
                         <span class="parity-section-chevron" aria-hidden="true">&#9660;</span>
                     </span>
                 </summary>
@@ -857,6 +1200,60 @@ def write_weekly_reports_index_js(root_dir: str, entries: list) -> str:
     return index_path
 
 
+def write_reports_index_html(root_dir: str, entries: list) -> str:
+    """Write reports/index.html redirecting to the newest weekly report for GitHub Pages."""
+    import tempfile
+
+    reports_dir = os.path.join(root_dir, "reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    index_path = os.path.join(reports_dir, "index.html")
+    latest = entries[0] if entries else None
+    target_filename = str((latest or {}).get("filename") or "")
+    target_label = str((latest or {}).get("full_date") or target_filename or "Latest Report")
+
+    if target_filename:
+        safe_href = html.escape(target_filename, quote=True)
+        safe_js = json.dumps(target_filename)
+        payload = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="refresh" content="0; url={safe_href}">
+    <title>Weekly Course Changes Report</title>
+    <script>window.location.replace({safe_js});</script>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 2rem; color: #102a43;">
+    <p>Opening the latest Weekly Course Changes Report ({html.escape(target_label)})&hellip;</p>
+    <p><a href="{safe_href}">Continue to {html.escape(target_filename)}</a></p>
+</body>
+</html>
+"""
+    else:
+        payload = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weekly Course Changes Report</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 2rem; color: #102a43;">
+    <p>No weekly reports have been generated yet.</p>
+</body>
+</html>
+"""
+
+    fd, tmp_path = tempfile.mkstemp(dir=reports_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, index_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return index_path
+
+
 def _render_weekly_sidebar_markup(entries: list, current_filename: str) -> str:
     """Server-render Year -> Month -> Week/Date sidebar HTML for weekly reports."""
     if not entries:
@@ -938,7 +1335,15 @@ def _render_weekly_sidebar_markup(entries: list, current_filename: str) -> str:
     return "".join(parts)
 
 
-def generate_html_report(year_week: str, courses_data: list, default_designer: str = "all", available_reports=None):
+def generate_html_report(
+    year_week: str,
+    courses_data: list,
+    default_designer: str = "all",
+    available_reports=None,
+    parity_fixed_summary=None,
+    parity_api_url: str = "",
+    parity_api_token: str = "",
+):
     designers = sorted(list(set(c.get("designer", "Unknown") for c in courses_data if c.get("designer"))))
     report_date_iso = str(year_week)[:10]
     report_date_display = format_full_display_date(year_week) or str(year_week)
@@ -1469,6 +1874,11 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         } else {
             document.querySelector(`button[onclick*="${tabId}"]`).classList.add('active');
         }
+        const isParity = (tabId === 'parity-tab');
+        const elChangesStats = document.getElementById('nav-stats-changes');
+        const elParityStats = document.getElementById('nav-stats-parity');
+        if (elChangesStats) elChangesStats.style.display = isParity ? 'none' : '';
+        if (elParityStats) elParityStats.style.display = isParity ? '' : 'none';
     }
     
     function toggleAccordion(header) {
@@ -1567,18 +1977,45 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
             el.textContent = catTotals[catKey] || 0;
         });
 
+        filterParityCards(designer);
+    }
+
+    function filterParityCards(designerOverride) {
+        const dFilter = document.getElementById('designerFilter');
+        const designer = (designerOverride !== undefined) ? designerOverride : (dFilter ? dFilter.value : 'all');
+        const pFilter = document.getElementById('parityProgramFilter');
+        const activeProgram = pFilter ? pFilter.value : 'all';
+
         let parityPairs = 0;
+        let unmatchedCourses = 0;
+        let totalGaps = 0;
         document.querySelectorAll('.parity-course-card').forEach(el => {
             const designersAttr = (el.getAttribute('data-designers') || el.getAttribute('data-designer') || '');
             const cardDesigners = designersAttr.split('|').filter(Boolean);
-            const matches = (designer === 'all' || cardDesigners.includes(designer));
+            const designerOk = (designer === 'all' || cardDesigners.includes(designer));
+            const progsAttr = (el.getAttribute('data-programs') || '');
+            const cardPrograms = progsAttr.split('|').filter(Boolean);
+            const programOk = (!activeProgram || activeProgram === 'all' || cardPrograms.includes(activeProgram));
+            const matches = designerOk && programOk;
             el.style.display = matches ? 'block' : 'none';
             if (matches) {
                 parityPairs++;
+                const gaps = parseInt(el.getAttribute('data-parity-gaps'), 10) || 0;
+                if (gaps > 0) {
+                    unmatchedCourses++;
+                    totalGaps += gaps;
+                }
             }
         });
+        const elUnmatched = document.getElementById('metric-parity-unmatched-courses');
+        if (elUnmatched) elUnmatched.textContent = unmatchedCourses;
+        const elTotalGaps = document.getElementById('metric-parity-total-gaps');
+        if (elTotalGaps) elTotalGaps.textContent = totalGaps;
         const elParityEmpty = document.getElementById('parity-empty-state');
         if (elParityEmpty) elParityEmpty.style.display = parityPairs ? 'none' : 'block';
+        if (typeof window.refreshParityFixedBanner === 'function') {
+            window.refreshParityFixedBanner();
+        }
     }
     
     const EMBEDDED_WEEKLY_REPORTS = __EMBEDDED_WEEKLY_REPORTS__;
@@ -1761,16 +2198,25 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
             continue
         en_code = parity.get("en_code") or str(c.get("course_name", "")).removesuffix("-PT")
         designer_val = c.get("designer", "Unknown")
+        course_programs = [
+            str(p).strip()
+            for p in (c.get("programs") or [])
+            if str(p).strip()
+        ]
         is_en_row = not str(c.get("course_name", "")).endswith("-PT")
         if en_code not in parity_pair_entries:
             parity_pair_entries[en_code] = {
                 "course": c,
                 "parity": parity,
                 "designers": {designer_val},
+                "programs": list(dict.fromkeys(course_programs)),
                 "has_en_row": is_en_row,
             }
         else:
             parity_pair_entries[en_code]["designers"].add(designer_val)
+            for p in course_programs:
+                if p not in parity_pair_entries[en_code]["programs"]:
+                    parity_pair_entries[en_code]["programs"].append(p)
             if is_en_row and not parity_pair_entries[en_code]["has_en_row"]:
                 parity_pair_entries[en_code]["course"] = c
                 parity_pair_entries[en_code]["parity"] = parity
@@ -1780,27 +2226,50 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         parity_pair_entries.values(),
         key=lambda entry: (
             -int(((entry["parity"].get("stats") or {}).get("high_findings")) or 0),
-            -int(((entry["parity"].get("stats") or {}).get("actionable_findings")) or 0),
+            -parity_display_gap_count(entry["parity"]),
             str(entry["parity"].get("en_code") or entry["course"].get("course_name", "")),
         ),
     )
 
+    parity_ordered_programs = _ordered_program_options(
+        entry.get("programs") for entry in sorted_parity_pairs
+    )
+    parity_program_options_html = "".join(
+        f'<option value="{html.escape(p, quote=True)}">{html.escape(p)}</option>'
+        for p in parity_ordered_programs
+    )
+
+    parity_courses_with_unmatched = 0
+    parity_total_gaps = 0
     parity_cards_html = ""
+    parity_client_data = {}
     for entry in sorted_parity_pairs:
         c = entry["course"]
         parity = entry["parity"]
         stats = parity.get("stats") or {}
-        actionable = int(stats.get("actionable_findings") or 0)
+        sections_data = _partition_parity_sections(parity)
+        actionable = sections_data["total_gaps"] if sections_data["has_rows"] else int(stats.get("actionable_findings") or 0)
+        if actionable > 0:
+            parity_courses_with_unmatched += 1
+            parity_total_gaps += actionable
         high_cnt = int(stats.get("high_findings") or 0)
         med_cnt = int(stats.get("medium_findings") or 0)
         matching_mode = str(parity.get("matching_mode") or "legacy_heuristic")
-        en_code = html.escape(str(parity.get("en_code") or c.get("course_name", "")))
-        pt_code = html.escape(str(parity.get("pt_code") or f"{en_code}-PT"))
+        raw_en_code = str(parity.get("en_code") or c.get("course_name", "")).strip().upper()
+        en_code = html.escape(raw_en_code)
+        en_code_js = html.escape(json.dumps(raw_en_code), quote=True)
+        pt_code = html.escape(str(parity.get("pt_code") or f"{raw_en_code}-PT"))
         designers_sorted = sorted(d for d in entry["designers"] if d)
         primary_designer = html.escape(c.get("designer", "Unknown"))
         designers_attr = html.escape("|".join(designers_sorted) or "Unknown", quote=True)
+        programs_attr = _format_programs_attr(entry.get("programs"))
 
-        if high_cnt > 0:
+        client_entry = dict(sections_data["client_data"])
+        client_entry["designers"] = designers_sorted or [c.get("designer", "Unknown")]
+        client_entry["programs"] = list(entry.get("programs") or [])
+        parity_client_data[raw_en_code] = client_entry
+
+        if actionable > 0 and high_cnt > 0:
             sev_state = "high"
             badge_cls = "parity-high"
             badge_label = f"{actionable} gap{'s' if actionable != 1 else ''}"
@@ -1816,7 +2285,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         parity_detail_html = generate_en_pt_parity_html(parity, compact=False)
 
         parity_cards_html += f"""
-        <div class="accordion parity-course-card" data-designer="{primary_designer}" data-designers="{designers_attr}" data-parity-gaps="{actionable}" data-parity-high="{high_cnt}" data-parity-mode="{html.escape(matching_mode, quote=True)}" data-parity-severity="{sev_state}">
+        <div class="accordion parity-course-card" data-course-code="{en_code}" data-designer="{primary_designer}" data-designers="{designers_attr}" data-programs="{programs_attr}" data-parity-gaps="{actionable}" data-parity-high="{high_cnt}" data-parity-mode="{html.escape(matching_mode, quote=True)}" data-parity-severity="{sev_state}">
             <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
                 <div class="course-context">
                     <div class="course-title-row">
@@ -1824,6 +2293,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
                     </div>
                 </div>
                 <div class="course-header-meta">
+                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Language Parity Audit to Excel (.xlsx)">Export Excel</button>
                     <span class="parity-badge {badge_cls}">{badge_label}</span>
                     <span class="icon">&#9660;</span>
                 </div>
@@ -1834,16 +2304,69 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
         </div>
         """
 
+    fixed_summary_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
+        "has_baseline": False,
+        "previous_report_date": None,
+        "report_date": report_date_iso,
+        "fixed_count": 0,
+        "fixed_items": [],
+    }
+    initial_fixed_count = int(fixed_summary_payload.get("fixed_count") or len(fixed_summary_payload.get("fixed_items") or []))
+    fixed_banner_display = "flex" if initial_fixed_count > 0 else "none"
+    fixed_word = "issue" if initial_fixed_count == 1 else "issues"
+
     empty_display = "none" if sorted_parity_pairs else "block"
     parity_tab_html = f"""
-    <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
+    <div class="parity-header-bar">
+        <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
+        <div class="parity-filter-bar">
+            <select id="parityProgramFilter" aria-label="Select Program" onchange="filterParityCards()">
+                <option value="all">Select Program</option>
+                {parity_program_options_html}
+            </select>
+        </div>
+    </div>
+    <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {fixed_banner_display};">
+        <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{initial_fixed_count}</a> <span id="parity-fixed-word">{fixed_word}</span>.</span>
+    </div>
     {parity_cards_html}
     <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
         No EN/PT course pairs with TranslationIDs were found for the current filter.
     </div>
+    <div id="parity-fixed-modal" class="parity-modal-backdrop" aria-hidden="true" onclick="if (event.target === this) closeParityFixedModal()">
+        <div class="parity-modal" role="dialog" aria-modal="true" aria-labelledby="parity-fixed-modal-title">
+            <div class="parity-modal-header">
+                <div>
+                    <h3 id="parity-fixed-modal-title" class="parity-modal-title">Fixed This Week</h3>
+                    <p id="parity-fixed-modal-subtitle" class="parity-modal-subtitle"></p>
+                </div>
+                <button type="button" class="parity-modal-close" aria-label="Close modal" onclick="closeParityFixedModal()">&times;</button>
+            </div>
+            <div class="parity-modal-body">
+                <table class="parity-modal-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Course</th>
+                            <th>Page</th>
+                            <th>Change Fixed</th>
+                        </tr>
+                    </thead>
+                    <tbody id="parity-fixed-modal-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
     """
     parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">Language Parity Audit</button>'
     parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
+    parity_client_js = build_parity_client_js(
+        parity_client_data,
+        fixed_summary_payload,
+        report_date_iso,
+        api_url=parity_api_url,
+        api_token=parity_api_token,
+    )
     
     weekly_sidebar_entries = list(available_reports) if available_reports else []
     current_weekly_filename = f"report_{report_date_iso}.html"
@@ -1919,9 +2442,13 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
                     {parity_tab_button}
                 </div>
             </div>
-            <div class="nav-stats" aria-label="Report summary metrics">
+            <div id="nav-stats-changes" class="nav-stats" aria-label="Report summary metrics">
                 <div class="nav-stat"><strong id="metric-changed">{courses_with_changes}</strong><span>Courses w/ Changes</span></div>
                 <div class="nav-stat"><strong id="metric-modified">{sum(total_changes_by_category.values())}</strong><span>Total Pages Modified</span></div>
+            </div>
+            <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics" style="display: none;">
+                <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
+                <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>
             </div>
             <div class="nav-actions">
                 <select id="designerFilter" onchange="filterDesigner(this.value)" style="padding: 0.5rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; outline: none;">
@@ -1933,6 +2460,7 @@ def generate_html_report(year_week: str, courses_data: list, default_designer: s
     </nav>
 {body_content_html}
     <script>{js}</script>
+    <script>{parity_client_js}</script>
     <footer class="audit-footer">Generated from the {html.escape(report_date_display)} Canvas course comparison report.</footer>
 </body>
 </html>"""
@@ -2138,27 +2666,9 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
         for code in all_course_codes
     )
 
-    canonical_programs = [
-        "Applied Business Management",
-        "Software Development",
-        "Applied Health",
-        "Family and Human Services",
-        "Family History",
-        "Graphic Design",
-        "TEFL",
-        "General Education",
-    ]
-    present_programs = set()
-    for c in courses_data:
-        for p in (c.get("programs") or []):
-            if str(p).strip():
-                present_programs.add(str(p).strip())
-
-    ordered_programs = [p for p in canonical_programs if p in present_programs] + sorted(
-        p for p in present_programs if p not in canonical_programs
+    ordered_programs = _ordered_program_options(
+        c.get("programs") for c in courses_data
     )
-    if not ordered_programs:
-        ordered_programs = list(canonical_programs)
 
     program_options_html = "".join(
         f'<option value="{html.escape(p, quote=True)}">{html.escape(p)}</option>'
@@ -2166,8 +2676,7 @@ def generate_term_html_report(courses_data, report_meta, skipped_courses=None, a
     )
 
     def _course_programs_attr(course_obj):
-        progs = [str(p).strip() for p in (course_obj.get("programs") or []) if str(p).strip()]
-        return html.escape("|".join(progs), quote=True)
+        return _format_programs_attr(course_obj.get("programs"))
 
     def _course_lang(course):
         lang = str(course.get("language") or "").strip()
@@ -3231,12 +3740,16 @@ def generate_standalone_parity_html_report(
     designer: str = "",
     en_url: str = "",
     pt_url: str = "",
+    programs=None,
+    parity_fixed_summary=None,
+    parity_api_url: str = "",
+    parity_api_token: str = "",
 ):
     """Generate a standalone HTML report showing only the Language Parity Audit.
 
     ``parity`` may be either a single compact parity dict or a list of dicts
     (each either a compact parity dict directly, or ``{"parity": ..., "designer": ...,
-    "en_url": ..., "pt_url": ...}``).
+    "en_url": ..., "pt_url": ..., "programs": ...}``).
     """
     report_date_iso = str(report_date)[:10]
     report_date_display = format_full_display_date(report_date_iso) or report_date_iso
@@ -3246,7 +3759,13 @@ def generate_standalone_parity_html_report(
     if isinstance(parity, list):
         raw_entries = parity
     else:
-        raw_entries = [{"parity": parity, "designer": designer, "en_url": en_url, "pt_url": pt_url}]
+        raw_entries = [{
+            "parity": parity,
+            "designer": designer,
+            "en_url": en_url,
+            "pt_url": pt_url,
+            "programs": list(programs or []),
+        }]
 
     entries = []
     for raw in raw_entries:
@@ -3257,17 +3776,28 @@ def generate_standalone_parity_html_report(
             entry_designer = raw.get("designer") or designer or "Unknown"
             entry_en_url = raw.get("en_url") or ""
             entry_pt_url = raw.get("pt_url") or ""
+            entry_programs = raw.get("programs") or p_dict.get("programs") or programs or []
         else:
             p_dict = raw
             entry_designer = raw.get("designer") or designer or "Unknown"
             entry_en_url = raw.get("en_url") or en_url or ""
             entry_pt_url = raw.get("pt_url") or pt_url or ""
+            entry_programs = raw.get("programs") or programs or []
         entries.append({
             "parity": p_dict,
             "designer": entry_designer,
             "en_url": entry_en_url,
             "pt_url": entry_pt_url,
+            "programs": list(entry_programs),
         })
+
+    ordered_programs = _ordered_program_options(
+        e.get("programs") for e in entries
+    )
+    program_options_html = "".join(
+        f'<option value="{html.escape(p, quote=True)}">{html.escape(p)}</option>'
+        for p in ordered_programs
+    )
 
     is_multi = len(entries) > 1
     codes_plain = [str((e["parity"] or {}).get("en_code") or "EN") for e in entries]
@@ -3303,16 +3833,30 @@ def generate_standalone_parity_html_report(
         )
         footer_scope = title_suffix
 
+    parity_courses_with_unmatched = 0
+    parity_total_gaps = 0
     cards_html = []
+    standalone_client_data = {}
     for entry in entries:
         p = entry["parity"] or {}
         stats = p.get("stats") or {}
-        actionable = int(stats.get("actionable_findings") or 0)
+        sections_data = _partition_parity_sections(p)
+        actionable = sections_data["total_gaps"] if sections_data["has_rows"] else int(stats.get("actionable_findings") or 0)
+        if actionable > 0:
+            parity_courses_with_unmatched += 1
+            parity_total_gaps += actionable
         high_cnt = int(stats.get("high_findings") or 0)
         matching_mode = str(p.get("matching_mode") or "mixed")
-        en_code = html.escape(str(p.get("en_code") or "EN"))
+        raw_en_code = str(p.get("en_code") or "EN").strip().upper()
+        en_code = html.escape(raw_en_code)
+        en_code_js = html.escape(json.dumps(raw_en_code), quote=True)
 
-        if high_cnt > 0:
+        client_entry = dict(sections_data["client_data"])
+        client_entry["designers"] = [entry["designer"]]
+        client_entry["programs"] = list(entry.get("programs") or [])
+        standalone_client_data[raw_en_code] = client_entry
+
+        if actionable > 0 and high_cnt > 0:
             sev_state = "high"
             badge_cls = "parity-high"
             badge_label = f"{actionable} gap{'s' if actionable != 1 else ''}"
@@ -3328,10 +3872,11 @@ def generate_standalone_parity_html_report(
         parity_detail_html = generate_en_pt_parity_html(p, compact=False)
         content_style = "" if is_multi else ' style="display: block;"'
         icon_entity = "&#9660;" if is_multi else "&#9650;"
+        programs_attr = _format_programs_attr(entry.get("programs"))
 
         cards_html.append(
             f"""
-        <div class="accordion parity-course-card" data-designer="{html.escape(entry['designer'], quote=True)}" data-parity-gaps="{actionable}" data-parity-high="{high_cnt}" data-parity-mode="{html.escape(matching_mode, quote=True)}" data-parity-severity="{sev_state}">
+        <div class="accordion parity-course-card" data-course-code="{en_code}" data-designer="{html.escape(entry['designer'], quote=True)}" data-programs="{programs_attr}" data-parity-gaps="{actionable}" data-parity-high="{high_cnt}" data-parity-mode="{html.escape(matching_mode, quote=True)}" data-parity-severity="{sev_state}">
             <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
                 <div class="course-context">
                     <div class="course-title-row">
@@ -3339,6 +3884,7 @@ def generate_standalone_parity_html_report(
                     </div>
                 </div>
                 <div class="course-header-meta">
+                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Language Parity Audit to Excel (.xlsx)">Export Excel</button>
                     <span class="parity-badge {badge_cls}">{badge_label}</span>
                     <span class="icon">{icon_entity}</span>
                 </div>
@@ -3387,7 +3933,37 @@ def generate_standalone_parity_html_report(
     .accordion-content { display: none; padding: 1rem; border-top: 1px solid var(--border); }
 """
 
-    css = base_css + "\n" + visual_css
+    css = base_css + "\n" + visual_css + """
+    .nav-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+    }
+    #programFilter {
+        min-height: 38px;
+        max-width: 240px;
+        padding: 0 28px 0 12px;
+        border: 1px solid var(--audit-border);
+        border-radius: 10px;
+        background-color: var(--audit-paper);
+        color: var(--audit-ink);
+        font-size: 0.88rem;
+        font-weight: 600;
+        cursor: pointer;
+        outline: none;
+    }
+    #programFilter:hover,
+    #programFilter:focus {
+        border-color: var(--audit-teal);
+    }
+    @media (max-width: 620px) {
+        #programFilter {
+            width: 100%;
+            max-width: none;
+        }
+    }
+"""
 
     js = """
 function toggleAccordion(header) {
@@ -3401,8 +3977,58 @@ function toggleAccordion(header) {
         if (icon) icon.innerHTML = '&#9650;';
     }
 }
+
+function filterParityProgram() {
+    const pFilter = document.getElementById('programFilter');
+    const activeProgram = pFilter ? pFilter.value : 'all';
+    let visible = 0;
+    let unmatchedCourses = 0;
+    let totalGaps = 0;
+    document.querySelectorAll('.parity-course-card').forEach(el => {
+        const progsAttr = (el.getAttribute('data-programs') || '');
+        const cardPrograms = progsAttr.split('|').filter(Boolean);
+        const matches = (!activeProgram || activeProgram === 'all' || cardPrograms.includes(activeProgram));
+        el.style.display = matches ? 'block' : 'none';
+        if (matches) {
+            visible++;
+            const gaps = parseInt(el.getAttribute('data-parity-gaps'), 10) || 0;
+            if (gaps > 0) {
+                unmatchedCourses++;
+                totalGaps += gaps;
+            }
+        }
+    });
+    const elUnmatched = document.getElementById('metric-parity-unmatched-courses');
+    if (elUnmatched) elUnmatched.textContent = unmatchedCourses;
+    const elTotalGaps = document.getElementById('metric-parity-total-gaps');
+    if (elTotalGaps) elTotalGaps.textContent = totalGaps;
+    const emptyEl = document.getElementById('parity-empty-state');
+    if (emptyEl) emptyEl.style.display = visible ? 'none' : 'block';
+    if (typeof window.refreshParityFixedBanner === 'function') {
+        window.refreshParityFixedBanner();
+    }
+}
 """
 
+    standalone_fixed_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
+        "has_baseline": False,
+        "previous_report_date": None,
+        "report_date": report_date_iso,
+        "fixed_count": 0,
+        "fixed_items": [],
+    }
+    standalone_fixed_count = int(standalone_fixed_payload.get("fixed_count") or len(standalone_fixed_payload.get("fixed_items") or []))
+    standalone_fixed_display = "flex" if standalone_fixed_count > 0 else "none"
+    standalone_fixed_word = "issue" if standalone_fixed_count == 1 else "issues"
+    standalone_parity_js = build_parity_client_js(
+        standalone_client_data,
+        standalone_fixed_payload,
+        report_date_iso,
+        api_url=parity_api_url,
+        api_token=parity_api_token,
+    )
+
+    empty_display = "none" if cards_html else "block"
     report_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -3429,13 +4055,54 @@ function toggleAccordion(header) {
                     <button class="active" type="button">Language Parity Audit</button>
                 </div>
             </div>
+            <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
+                <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
+                <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>
+            </div>
+            <div class="nav-actions">
+                <select id="programFilter" aria-label="Select Program" onchange="filterParityProgram()">
+                    <option value="all">Select Program</option>
+                    {program_options_html}
+                </select>
+            </div>
         </div>
     </nav>
     <div class="container">
         <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
+        <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {standalone_fixed_display};">
+            <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{standalone_fixed_count}</a> <span id="parity-fixed-word">{standalone_fixed_word}</span>.</span>
+        </div>
         {"".join(cards_html)}
+        <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
+            No EN/PT course pairs match the selected program.
+        </div>
+        <div id="parity-fixed-modal" class="parity-modal-backdrop" aria-hidden="true" onclick="if (event.target === this) closeParityFixedModal()">
+            <div class="parity-modal" role="dialog" aria-modal="true" aria-labelledby="parity-fixed-modal-title">
+                <div class="parity-modal-header">
+                    <div>
+                        <h3 id="parity-fixed-modal-title" class="parity-modal-title">Fixed This Week</h3>
+                        <p id="parity-fixed-modal-subtitle" class="parity-modal-subtitle"></p>
+                    </div>
+                    <button type="button" class="parity-modal-close" aria-label="Close modal" onclick="closeParityFixedModal()">&times;</button>
+                </div>
+                <div class="parity-modal-body">
+                    <table class="parity-modal-table">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Course</th>
+                                <th>Page</th>
+                                <th>Change Fixed</th>
+                            </tr>
+                        </thead>
+                        <tbody id="parity-fixed-modal-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
     </div>
     <script>{js}</script>
+    <script>{standalone_parity_js}</script>
     <footer class="audit-footer">Generated as of {html.escape(report_date_display)} &mdash; Language Parity Audit for {footer_scope}.</footer>
 </body>
 </html>"""
