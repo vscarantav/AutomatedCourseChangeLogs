@@ -329,26 +329,25 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         refreshParityFixedBanner();
     }
 
-    function getActiveFixedItems() {
-        const dFilter = document.getElementById('designerFilter');
-        const designer = dFilter ? dFilter.value : 'all';
-        const pFilter = document.getElementById('parityProgramFilter') || document.getElementById('programFilter');
-        const activeProgram = pFilter ? pFilter.value : 'all';
-
+    function getCourseFixedItems(courseCode) {
+        const targetCode = String(courseCode || '').trim().toUpperCase();
         const baseItems = Array.isArray(PARITY_FIXED_SUMMARY && PARITY_FIXED_SUMMARY.fixed_items)
             ? PARITY_FIXED_SUMMARY.fixed_items.slice()
             : [];
 
         const byId = {};
         baseItems.forEach(it => {
+            if (targetCode && String(it.course || '').trim().toUpperCase() !== targetCode) return;
             // If an item was only fixed because it was intentional and user just unchecked it, drop it
             if (it.resolution === 'intentional' && !isIntentional(it.id)) return;
             byId[it.id] = it;
         });
 
         // Include live items marked as intentional during this week's viewing session
-        Object.keys(PARITY_DATA || {}).forEach(code => {
-            const cdata = PARITY_DATA[code];
+        const codes = targetCode ? [targetCode] : Object.keys(PARITY_DATA || {});
+        codes.forEach(code => {
+            const cdata = (PARITY_DATA || {})[code];
+            if (!cdata) return;
             (cdata.diff_items || []).forEach(item => {
                 if (isIntentional(item.id) && !initialIntentionalIds.has(item.id) && !byId[item.id]) {
                     const loc = item.location ? `${item.location}: ` : '';
@@ -367,37 +366,44 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             });
         });
 
-        return Object.values(byId).filter(it => {
-            const dOk = (designer === 'all' || (it.designers || []).includes(designer));
-            const pOk = (!activeProgram || activeProgram === 'all' || (it.programs || []).includes(activeProgram));
-            return dOk && pOk;
-        }).sort((a, b) => String(a.course || '').localeCompare(String(b.course || '')) || String(a.id || '').localeCompare(String(b.id || '')));
+        return Object.values(byId).sort((a, b) =>
+            String(a.page_title || '').localeCompare(String(b.page_title || ''))
+            || String(a.id || '').localeCompare(String(b.id || ''))
+        );
     }
 
     function refreshParityFixedBanner() {
-        const banner = document.getElementById('parity-fixed-banner');
-        const linkEl = document.getElementById('parity-fixed-trigger');
-        const wordEl = document.getElementById('parity-fixed-word');
-        if (!banner || !linkEl) return;
-
-        const items = getActiveFixedItems();
-        if (!items.length) {
-            banner.style.display = 'none';
-            return;
-        }
-        linkEl.textContent = String(items.length);
-        if (wordEl) wordEl.textContent = items.length === 1 ? 'issue' : 'issues';
-        banner.style.display = 'flex';
+        document.querySelectorAll('[data-course-fixed-banner]').forEach(banner => {
+            const courseCode = banner.getAttribute('data-course-fixed-banner') || '';
+            const linkEl = banner.querySelector('.parity-fixed-link');
+            const wordEl = banner.querySelector('.parity-fixed-word');
+            const items = getCourseFixedItems(courseCode);
+            if (!items.length) {
+                banner.style.display = 'none';
+                return;
+            }
+            if (linkEl) linkEl.textContent = String(items.length);
+            if (wordEl) wordEl.textContent = items.length === 1 ? 'fixed issue' : 'fixed issues';
+            banner.style.display = 'flex';
+        });
     }
 
-    function openParityFixedModal(evt) {
-        if (evt) evt.preventDefault();
+    function openParityFixedModal(evt, courseCode) {
+        if (evt) {
+            evt.preventDefault();
+            evt.stopPropagation();
+        }
         const backdrop = document.getElementById('parity-fixed-modal');
         const tbody = document.getElementById('parity-fixed-modal-tbody');
+        const titleEl = document.getElementById('parity-fixed-modal-title');
         const subtitle = document.getElementById('parity-fixed-modal-subtitle');
         if (!backdrop || !tbody) return;
 
-        const items = getActiveFixedItems();
+        const code = String(courseCode || '').trim().toUpperCase();
+        const items = getCourseFixedItems(code);
+        if (titleEl) {
+            titleEl.textContent = code ? `${code} — Fixed This Week` : 'Fixed This Week';
+        }
         if (subtitle) {
             const prevDate = PARITY_FIXED_SUMMARY && PARITY_FIXED_SUMMARY.previous_report_date;
             subtitle.textContent = prevDate
@@ -406,7 +412,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         }
 
         if (!items.length) {
-            tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--audit-muted);padding:20px;">No fixed issues for the current filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="2" style="text-align:center;color:var(--audit-muted);padding:20px;">No fixed issues for this course this week.</td></tr>';
         } else {
             tbody.innerHTML = items.map(it => {
                 const url = safeHttpUrl(it.en_url) || safeHttpUrl(it.pt_url);
@@ -417,7 +423,6 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
                     ? '<span class="parity-resolution-pill">Intentional</span>'
                     : '';
                 return `<tr data-disc-id="${escHtml(it.id)}">`
-                    + `<td><strong>${escHtml(it.course)}</strong></td>`
                     + `<td>${pageHtml}</td>`
                     + `<td>${escHtml(it.change_fixed || '')}${badge}</td>`
                     + `</tr>`;

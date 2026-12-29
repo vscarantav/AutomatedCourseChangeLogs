@@ -836,9 +836,10 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn('data-parity-gaps="2"', parity_tab)
         self.assertIn("exportParityCourseExcel(event, &quot;COMM150&quot;)", parity_tab)
 
-        # Congratulations banner and minimalistic modal
-        self.assertIn("Congratulations! This week you fixed", parity_tab)
-        self.assertIn('id="parity-fixed-trigger"', parity_tab)
+        # Course-level Congratulations banner and minimalistic modal
+        self.assertIn("Congratulations! This week this course had", parity_tab)
+        self.assertIn('data-course-fixed-banner="COMM150"', parity_tab)
+        self.assertIn('openParityFixedModal(event, &quot;COMM150&quot;)', parity_tab)
         self.assertIn('id="parity-fixed-modal"', parity_tab)
         self.assertIn("<th>Page</th>", parity_tab)
         self.assertIn("<th>Change Fixed</th>", parity_tab)

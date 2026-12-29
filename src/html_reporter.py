@@ -2429,6 +2429,19 @@ def generate_parity_html_report(
         for p in parity_ordered_programs
     )
 
+    fixed_summary_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
+        "has_baseline": False,
+        "previous_report_date": None,
+        "report_date": report_date_iso,
+        "fixed_count": 0,
+        "fixed_items": [],
+    }
+    fixed_counts_by_course = {}
+    for fi in (fixed_summary_payload.get("fixed_items") or []):
+        f_code = str((fi or {}).get("course") or "").strip().upper()
+        if f_code:
+            fixed_counts_by_course[f_code] = fixed_counts_by_course.get(f_code, 0) + 1
+
     parity_courses_with_unmatched = 0
     parity_total_gaps = 0
     parity_cards_html = ""
@@ -2470,6 +2483,18 @@ def generate_parity_html_report(
             badge_cls = "parity-aligned"
             badge_label = "Aligned"
 
+        course_fixed_cnt = fixed_counts_by_course.get(raw_en_code, 0)
+        course_fixed_display = "flex" if course_fixed_cnt > 0 else "none"
+        course_fixed_word = "fixed issue" if course_fixed_cnt == 1 else "fixed issues"
+        course_fixed_banner_html = (
+            f'<div class="parity-fixed-banner parity-course-fixed-banner" '
+            f'data-course-fixed-banner="{en_code}" style="display: {course_fixed_display};">'
+            f'<span>Congratulations! This week this course had '
+            f'<a href="#" class="parity-fixed-link" onclick="openParityFixedModal(event, {en_code_js})">{course_fixed_cnt}</a> '
+            f'<span class="parity-fixed-word">{course_fixed_word}</span>.</span>'
+            f'</div>'
+        )
+
         parity_detail_html = generate_en_pt_parity_html(parity, compact=False)
 
         parity_cards_html += f"""
@@ -2487,21 +2512,12 @@ def generate_parity_html_report(
                 </div>
             </div>
             <div class="accordion-content">
+                {course_fixed_banner_html}
                 {parity_detail_html}
             </div>
         </div>
         """
 
-    fixed_summary_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
-        "has_baseline": False,
-        "previous_report_date": None,
-        "report_date": report_date_iso,
-        "fixed_count": 0,
-        "fixed_items": [],
-    }
-    initial_fixed_count = int(fixed_summary_payload.get("fixed_count") or len(fixed_summary_payload.get("fixed_items") or []))
-    fixed_banner_display = "flex" if initial_fixed_count > 0 else "none"
-    fixed_word = "issue" if initial_fixed_count == 1 else "issues"
     empty_display = "none" if sorted_parity_pairs else "block"
 
     parity_sidebar_entries = list(available_reports) if available_reports else []
@@ -2839,9 +2855,6 @@ def generate_parity_html_report(
             <div class="parity-header-bar">
                 <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
             </div>
-            <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {fixed_banner_display};">
-                <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{initial_fixed_count}</a> <span id="parity-fixed-word">{fixed_word}</span>.</span>
-            </div>
             {parity_cards_html}
             <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
                 No EN/PT course pairs with TranslationIDs were found for the current filter.
@@ -2859,7 +2872,6 @@ def generate_parity_html_report(
                         <table class="parity-modal-table">
                             <thead>
                                 <tr>
-                                    <th>Course</th>
                                     <th>Page</th>
                                     <th>Change Fixed</th>
                                 </tr>
@@ -4314,6 +4326,19 @@ def generate_standalone_parity_html_report(
         )
         footer_scope = title_suffix
 
+    standalone_fixed_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
+        "has_baseline": False,
+        "previous_report_date": None,
+        "report_date": report_date_iso,
+        "fixed_count": 0,
+        "fixed_items": [],
+    }
+    standalone_fixed_by_course = {}
+    for fi in (standalone_fixed_payload.get("fixed_items") or []):
+        f_code = str((fi or {}).get("course") or "").strip().upper()
+        if f_code:
+            standalone_fixed_by_course[f_code] = standalone_fixed_by_course.get(f_code, 0) + 1
+
     parity_courses_with_unmatched = 0
     parity_total_gaps = 0
     cards_html = []
@@ -4350,6 +4375,18 @@ def generate_standalone_parity_html_report(
             badge_cls = "parity-aligned"
             badge_label = "Aligned"
 
+        c_fixed_cnt = standalone_fixed_by_course.get(raw_en_code, 0)
+        c_fixed_display = "flex" if c_fixed_cnt > 0 else "none"
+        c_fixed_word = "fixed issue" if c_fixed_cnt == 1 else "fixed issues"
+        c_fixed_banner = (
+            f'<div class="parity-fixed-banner parity-course-fixed-banner" '
+            f'data-course-fixed-banner="{en_code}" style="display: {c_fixed_display};">'
+            f'<span>Congratulations! This week this course had '
+            f'<a href="#" class="parity-fixed-link" onclick="openParityFixedModal(event, {en_code_js})">{c_fixed_cnt}</a> '
+            f'<span class="parity-fixed-word">{c_fixed_word}</span>.</span>'
+            f'</div>'
+        )
+
         parity_detail_html = generate_en_pt_parity_html(p, compact=False)
         content_style = "" if is_multi else ' style="display: block;"'
         icon_entity = "&#9660;" if is_multi else "&#9650;"
@@ -4371,6 +4408,7 @@ def generate_standalone_parity_html_report(
                 </div>
             </div>
             <div class="accordion-content"{content_style}>
+                {c_fixed_banner}
                 {parity_detail_html}
             </div>
         </div>
@@ -4491,16 +4529,6 @@ function filterParityProgram() {
 }
 """
 
-    standalone_fixed_payload = parity_fixed_summary if isinstance(parity_fixed_summary, dict) else {
-        "has_baseline": False,
-        "previous_report_date": None,
-        "report_date": report_date_iso,
-        "fixed_count": 0,
-        "fixed_items": [],
-    }
-    standalone_fixed_count = int(standalone_fixed_payload.get("fixed_count") or len(standalone_fixed_payload.get("fixed_items") or []))
-    standalone_fixed_display = "flex" if standalone_fixed_count > 0 else "none"
-    standalone_fixed_word = "issue" if standalone_fixed_count == 1 else "issues"
     standalone_parity_js = build_parity_client_js(
         standalone_client_data,
         standalone_fixed_payload,
@@ -4550,9 +4578,6 @@ function filterParityProgram() {
     </nav>
     <div class="container">
         <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
-        <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {standalone_fixed_display};">
-            <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{standalone_fixed_count}</a> <span id="parity-fixed-word">{standalone_fixed_word}</span>.</span>
-        </div>
         {"".join(cards_html)}
         <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
             No EN/PT course pairs match the selected program.
@@ -4570,7 +4595,6 @@ function filterParityProgram() {
                     <table class="parity-modal-table">
                         <thead>
                             <tr>
-                                <th>Course</th>
                                 <th>Page</th>
                                 <th>Change Fixed</th>
                             </tr>
