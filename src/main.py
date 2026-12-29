@@ -9,8 +9,12 @@ from differ import generate_diff_data
 from content_attributor import attribute_course_changes
 from page_attributor import course_id_from_url
 from html_reporter import (
+    build_parity_reports_index,
     build_weekly_reports_index,
     generate_html_report,
+    generate_parity_html_report,
+    write_parity_index_html,
+    write_parity_reports_index_js,
     write_reports_index_html,
     write_weekly_reports_index_js,
 )
@@ -171,6 +175,14 @@ def main(courses=None, auto_publish=None):
         courses_data,
         default_designer="all",
         available_reports=weekly_entries,
+    )
+
+    parity_entries = build_parity_reports_index(root_dir, current_date=report_date)
+    parity_report_html = generate_parity_html_report(
+        report_date,
+        courses_data,
+        default_designer="all",
+        available_reports=parity_entries,
         parity_fixed_summary=parity_fixed_summary,
         parity_api_url=parity_api_url,
         parity_api_token=parity_api_token,
@@ -178,27 +190,38 @@ def main(courses=None, auto_publish=None):
     
     reports_dir = os.path.join(root_dir, 'reports')
     os.makedirs(reports_dir, exist_ok=True)
-    # One weekly report only (re-runs in the same week overwrite this file)
+    # Page 1: Weekly Course Changes Report (Summary + Detailed Changes)
     master_report_path = os.path.join(reports_dir, f"report_{report_date}.html")
     with open(master_report_path, 'w', encoding='utf-8') as f:
         f.write(full_report_html)
     weekly_index_js_path = write_weekly_reports_index_js(root_dir, weekly_entries)
     reports_index_html_path = write_reports_index_html(root_dir, weekly_entries)
+
+    # Page 2: Dedicated Language Parity Audit Report
+    parity_report_path = os.path.join(reports_dir, f"parity_report_{report_date}.html")
+    with open(parity_report_path, 'w', encoding='utf-8') as f:
+        f.write(parity_report_html)
+    parity_index_js_path = write_parity_reports_index_js(root_dir, parity_entries)
+    parity_index_html_path = write_parity_index_html(root_dir, parity_entries)
         
     print(f"\nWeekly report saved to {master_report_path}")
+    print(f"Language Parity report saved to {parity_report_path}")
 
     should_publish = config.get("auto_git_push", True) if auto_publish is None else bool(auto_publish)
     publish_paths = [
         master_report_path,
         weekly_index_js_path,
         reports_index_html_path,
+        parity_report_path,
+        parity_index_js_path,
+        parity_index_html_path,
         tracking_result.get("state_path"),
         tracking_result.get("snapshot_path"),
     ]
     pub_result = publish_reports_to_git(
         root_dir,
         [p for p in publish_paths if p],
-        f"Publish weekly report for {report_date}",
+        f"Publish weekly and parity reports for {report_date}",
         enabled=should_publish,
     )
     print(f"GitHub Pages publish: {pub_result['message']}")

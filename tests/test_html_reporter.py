@@ -8,7 +8,11 @@ SRC_DIR = os.path.join(ROOT_DIR, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from html_reporter import generate_html_report, generate_standalone_parity_html_report
+from html_reporter import (
+    generate_html_report,
+    generate_parity_html_report,
+    generate_standalone_parity_html_report,
+)
 
 
 def make_course(course_url, course_name="TEST101", impact=None, has_changes=False):
@@ -171,9 +175,16 @@ class HtmlReporterTests(unittest.TestCase):
                 },
             ],
         }
-        report = generate_html_report("2026-09-08", [course])
+        weekly_report = generate_html_report("2026-09-08", [course])
+        weekly_body = weekly_report.split("<body>", 1)[1]
+        self.assertIn(">Summary</button>", weekly_body)
+        self.assertIn(">Detailed Changes</button>", weekly_body)
+        self.assertNotIn("Language Parity Audit", weekly_body)
+        self.assertNotIn('id="parity-tab"', weekly_body)
+        self.assertNotIn("Excel Tips", weekly_body)
+
+        report = generate_parity_html_report("2026-09-08", [course])
         self.assertIn(">Language Parity Audit</button>", report)
-        self.assertIn("switchTab('parity-tab', this)", report)
         self.assertIn('id="parity-tab"', report)
         parity_section = report.split('id="parity-tab"')[1]
         self.assertIn('<span class="course-name">MATH108X</span>', parity_section)
@@ -191,10 +202,6 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("Different Content", parity_section)
         self.assertIn('<details class="parity-aligned-section">', parity_section)
         self.assertNotIn('<details class="parity-aligned-section" open>', parity_section)
-        # Ensure parity details do not bleed into Detailed Changes tab
-        logs_section = report.split('id="logs-course"')[1].split('id="parity-tab"')[0]
-        self.assertNotIn("EN/PT Parity", logs_section)
-        self.assertNotIn("Excel Tips", logs_section)
 
     def test_report_excludes_legacy_non_translation_id_parity_courses(self):
         course = make_course(None, "LEGACY101", has_changes=False)
@@ -211,7 +218,7 @@ class HtmlReporterTests(unittest.TestCase):
                 "message": "Missing.",
             }],
         }
-        report = generate_html_report("2026-09-08", [course])
+        report = generate_parity_html_report("2026-09-08", [course])
         parity_section = report.split('id="parity-tab"')[1]
         self.assertNotIn('<span class="course-name">LEGACY101</span>', parity_section)
         self.assertIn("No EN/PT course pairs with TranslationIDs", parity_section)
@@ -278,7 +285,7 @@ class HtmlReporterTests(unittest.TestCase):
                 },
             ],
         }
-        report = generate_html_report("2026-11-30", [course])
+        report = generate_parity_html_report("2026-11-30", [course])
         parity_section = report.split('id="parity-tab"')[1]
         self.assertNotIn("Gemini QA", parity_section)
         self.assertNotIn("parity-mode-badge", parity_section)
@@ -415,16 +422,14 @@ class HtmlReporterTests(unittest.TestCase):
             ],
             "items_without_translation_id": [],
         }
-        weekly = generate_html_report("2026-12-28", [course, aligned_course])
-        parity_tab = weekly.split('id="parity-tab"', 1)[1]
+        parity_page = generate_parity_html_report("2026-12-28", [course, aligned_course])
+        parity_tab = parity_page.split('id="parity-tab"', 1)[1]
         self.assertIn('<span class="parity-badge parity-high">8 gaps</span>', parity_tab)
         self.assertIn('data-parity-gaps="8"', parity_tab)
-        # Nav metrics include parity summary toggled on switchTab('parity-tab')
-        self.assertIn('id="nav-stats-changes"', weekly)
-        self.assertIn('id="nav-stats-parity"', weekly)
-        self.assertIn('<strong id="metric-parity-unmatched-courses">1</strong><span>Courses with Unmatched Items</span>', weekly)
-        self.assertIn('<strong id="metric-parity-total-gaps">8</strong><span>Total Gaps Across Languages</span>', weekly)
-        self.assertIn("const isParity = (tabId === 'parity-tab');", weekly)
+        # Dedicated parity page shows parity nav metrics directly
+        self.assertIn('id="nav-stats-parity"', parity_page)
+        self.assertIn('<strong id="metric-parity-unmatched-courses">1</strong><span>Courses with Unmatched Items</span>', parity_page)
+        self.assertIn('<strong id="metric-parity-total-gaps">8</strong><span>Total Gaps Across Languages</span>', parity_page)
         # Standalone parity report also shows the same nav stats
         self.assertIn('<strong id="metric-parity-unmatched-courses">1</strong><span>Courses with Unmatched Items</span>', report)
         self.assertIn('<strong id="metric-parity-total-gaps">8</strong><span>Total Gaps Across Languages</span>', report)
@@ -598,20 +603,21 @@ class HtmlReporterTests(unittest.TestCase):
             "page_rows": [],
         }
 
-        report = generate_html_report("2026-12-21", [bus_en, bus_pt, cse_en])
-        parity_section = report.split('id="parity-tab"')[1]
-        self.assertIn('id="parityProgramFilter"', parity_section)
-        self.assertIn('<option value="all">Select Program</option>', parity_section)
+        report = generate_parity_html_report("2026-12-21", [bus_en, bus_pt, cse_en])
+        self.assertIn('id="parityProgramFilter"', report)
+        self.assertIn('id="designerFilter"', report)
+        self.assertIn('<option value="all">Select Program</option>', report)
+        self.assertIn('<option value="all">Select Designer</option>', report)
         # Canonical ordering: Applied Business Management -> Software Development -> Applied Health
-        abm_pos = parity_section.index('<option value="Applied Business Management">')
-        sd_pos = parity_section.index('<option value="Software Development">')
-        ah_pos = parity_section.index('<option value="Applied Health">')
+        abm_pos = report.index('<option value="Applied Business Management">')
+        sd_pos = report.index('<option value="Software Development">')
+        ah_pos = report.index('<option value="Applied Health">')
         self.assertTrue(abm_pos < sd_pos < ah_pos)
-        self.assertNotIn('<option value="Graphic Design">', parity_section)
+        self.assertNotIn('<option value="Graphic Design">', report)
+        parity_section = report.split('id="parity-tab"')[1]
         self.assertIn('data-programs="Applied Business Management|Applied Health"', parity_section)
         self.assertIn('data-programs="Software Development"', parity_section)
         self.assertIn("function filterParityCards(designerOverride)", report)
-        self.assertIn("filterParityCards(designer);", report)
 
     def test_raw_logs_by_course_sorts_by_impact(self):
         courses = [
@@ -707,7 +713,12 @@ class HtmlReporterTests(unittest.TestCase):
 
     def test_parity_ids_intentional_differences_fixed_modal_and_excel_export(self):
         import tempfile
-        from html_reporter import write_reports_index_html
+        from html_reporter import (
+            build_parity_reports_index,
+            write_parity_index_html,
+            write_parity_reports_index_js,
+            write_reports_index_html,
+        )
 
         course = make_course(None, "COMM150", has_changes=False)
         course["programs"] = ["Applied Business Management"]
@@ -789,7 +800,7 @@ class HtmlReporterTests(unittest.TestCase):
             ],
         }
 
-        report = generate_html_report(
+        report = generate_parity_html_report(
             "2026-12-28",
             [course],
             parity_fixed_summary=fixed_summary,
@@ -832,7 +843,7 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("<th>Page</th>", parity_tab)
         self.assertIn("<th>Change Fixed</th>", parity_tab)
 
-        # reports/index.html redirect helper
+        # reports/index.html & reports/parity.html redirect helpers + parity sidebar index
         with tempfile.TemporaryDirectory() as tmp:
             idx_html_path = write_reports_index_html(
                 tmp,
@@ -842,6 +853,16 @@ class HtmlReporterTests(unittest.TestCase):
                 idx_content = fh.read()
             self.assertIn('url=report_2026-12-28.html', idx_content)
             self.assertIn('window.location.replace("report_2026-12-28.html")', idx_content)
+
+            p_entries = build_parity_reports_index(tmp, current_date="2026-12-28")
+            self.assertEqual([e["filename"] for e in p_entries], ["parity_report_2026-12-28.html"])
+            p_js = write_parity_reports_index_js(tmp, p_entries)
+            self.assertTrue(os.path.isfile(p_js))
+            p_html = write_parity_index_html(tmp, p_entries)
+            with open(p_html, "r", encoding="utf-8") as fh:
+                p_content = fh.read()
+            self.assertIn('url=parity_report_2026-12-28.html', p_content)
+            self.assertIn('window.location.replace("parity_report_2026-12-28.html")', p_content)
 
 
 if __name__ == "__main__":

@@ -1125,6 +1125,7 @@ def generate_file_item_html(item, lang="en", hide_ai_summary=False):
     return out
 
 WEEKLY_REPORT_FILENAME_RE = re.compile(r"^report_(\d{4})-(\d{2})-(\d{2})\.html$")
+PARITY_REPORT_FILENAME_RE = re.compile(r"^parity_report_(\d{4})-(\d{2})-(\d{2})\.html$")
 
 
 def build_weekly_reports_index(root_dir: str, current_date: str = None) -> list:
@@ -1236,6 +1237,119 @@ def write_reports_index_html(root_dir: str, entries: list) -> str:
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 2rem; color: #102a43;">
     <p>No weekly reports have been generated yet.</p>
+</body>
+</html>
+"""
+
+    fd, tmp_path = tempfile.mkstemp(dir=reports_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, index_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return index_path
+
+
+def build_parity_reports_index(root_dir: str, current_date: str = None) -> list:
+    """
+    Scan reports/ for weekly Language Parity Audit reports matching
+    parity_report_YYYY-MM-DD.html and return newest-first entries grouped by
+    Year -> Month -> Date for the parity sidebar.
+    """
+    reports_dir = os.path.join(root_dir, "reports")
+    by_date = {}
+
+    def _add_date(date_str: str):
+        try:
+            dt = datetime.strptime(str(date_str)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return
+        iso = dt.isoformat()
+        short_month = dt.strftime("%b")
+        by_date[iso] = {
+            "date": iso,
+            "year": dt.year,
+            "month": dt.month,
+            "month_name": dt.strftime("%B"),
+            "day": dt.day,
+            "label": f"{short_month} {dt.day}",
+            "full_date": f"{short_month} {dt.day}, {dt.year}",
+            "filename": f"parity_report_{iso}.html",
+            "has_sidebar": True,
+        }
+
+    if os.path.isdir(reports_dir):
+        for name in os.listdir(reports_dir):
+            m = PARITY_REPORT_FILENAME_RE.match(name)
+            if m:
+                _add_date(f"{m.group(1)}-{m.group(2)}-{m.group(3)}")
+
+    if current_date:
+        _add_date(current_date)
+
+    return [by_date[k] for k in sorted(by_date.keys(), reverse=True)]
+
+
+def write_parity_reports_index_js(root_dir: str, entries: list) -> str:
+    """Write reports/parity_reports_index.js so all Language Parity Audit pages share live sidebar links."""
+    import tempfile
+
+    reports_dir = os.path.join(root_dir, "reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    index_path = os.path.join(reports_dir, "parity_reports_index.js")
+    payload = "window.PARITY_REPORTS_INDEX = " + json.dumps(entries, indent=2) + ";\n"
+    fd, tmp_path = tempfile.mkstemp(dir=reports_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, index_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return index_path
+
+
+def write_parity_index_html(root_dir: str, entries: list) -> str:
+    """Write reports/parity.html redirecting to the newest Language Parity Audit report."""
+    import tempfile
+
+    reports_dir = os.path.join(root_dir, "reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    index_path = os.path.join(reports_dir, "parity.html")
+    latest = entries[0] if entries else None
+    target_filename = str((latest or {}).get("filename") or "")
+    target_label = str((latest or {}).get("full_date") or target_filename or "Latest Report")
+
+    if target_filename:
+        safe_href = html.escape(target_filename, quote=True)
+        safe_js = json.dumps(target_filename)
+        payload = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="refresh" content="0; url={safe_href}">
+    <title>Language Parity Audit</title>
+    <script>window.location.replace({safe_js});</script>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 2rem; color: #102a43;">
+    <p>Opening the latest Language Parity Audit ({html.escape(target_label)})&hellip;</p>
+    <p><a href="{safe_href}">Continue to {html.escape(target_filename)}</a></p>
+</body>
+</html>
+"""
+    else:
+        payload = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Language Parity Audit</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 2rem; color: #102a43;">
+    <p>No Language Parity Audit reports have been generated yet.</p>
 </body>
 </html>
 """
@@ -1973,46 +2087,6 @@ def generate_html_report(
             const catKey = el.id.replace('metric-cat-', '');
             el.textContent = catTotals[catKey] || 0;
         });
-
-        filterParityCards(designer);
-    }
-
-    function filterParityCards(designerOverride) {
-        const dFilter = document.getElementById('designerFilter');
-        const designer = (designerOverride !== undefined) ? designerOverride : (dFilter ? dFilter.value : 'all');
-        const pFilter = document.getElementById('parityProgramFilter');
-        const activeProgram = pFilter ? pFilter.value : 'all';
-
-        let parityPairs = 0;
-        let unmatchedCourses = 0;
-        let totalGaps = 0;
-        document.querySelectorAll('.parity-course-card').forEach(el => {
-            const designersAttr = (el.getAttribute('data-designers') || el.getAttribute('data-designer') || '');
-            const cardDesigners = designersAttr.split('|').filter(Boolean);
-            const designerOk = (designer === 'all' || cardDesigners.includes(designer));
-            const progsAttr = (el.getAttribute('data-programs') || '');
-            const cardPrograms = progsAttr.split('|').filter(Boolean);
-            const programOk = (!activeProgram || activeProgram === 'all' || cardPrograms.includes(activeProgram));
-            const matches = designerOk && programOk;
-            el.style.display = matches ? 'block' : 'none';
-            if (matches) {
-                parityPairs++;
-                const gaps = parseInt(el.getAttribute('data-parity-gaps'), 10) || 0;
-                if (gaps > 0) {
-                    unmatchedCourses++;
-                    totalGaps += gaps;
-                }
-            }
-        });
-        const elUnmatched = document.getElementById('metric-parity-unmatched-courses');
-        if (elUnmatched) elUnmatched.textContent = unmatchedCourses;
-        const elTotalGaps = document.getElementById('metric-parity-total-gaps');
-        if (elTotalGaps) elTotalGaps.textContent = totalGaps;
-        const elParityEmpty = document.getElementById('parity-empty-state');
-        if (elParityEmpty) elParityEmpty.style.display = parityPairs ? 'none' : 'block';
-        if (typeof window.refreshParityFixedBanner === 'function') {
-            window.refreshParityFixedBanner();
-        }
     }
     
     const EMBEDDED_WEEKLY_REPORTS = __EMBEDDED_WEEKLY_REPORTS__;
@@ -2192,9 +2266,115 @@ def generate_html_report(
                 dashboard_html += f"<li><em>+ {len(issues) - 8} more</em></li>"
             dashboard_html += "</ul></div>"
 
-    # -----------------------------------------
-    # TAB: LANGUAGE PARITY AUDIT (EN canon vs PT)
-    # -----------------------------------------
+    weekly_sidebar_entries = list(available_reports) if available_reports else []
+    current_weekly_filename = f"report_{report_date_iso}.html"
+    weekly_sidebar_initial_html = (
+        _render_weekly_sidebar_markup(weekly_sidebar_entries, current_weekly_filename)
+        if weekly_sidebar_entries
+        else ""
+    )
+
+    js = (
+        js.replace('{default_designer}', default_designer)
+          .replace('__EMBEDDED_WEEKLY_REPORTS__', json.dumps(weekly_sidebar_entries))
+          .replace('__CURRENT_WEEKLY_FILENAME__', json.dumps(current_weekly_filename))
+    )
+
+    main_tabs_html = f"""<div class="container">
+        <div id="dashboard" class="tab-content active">
+            {dashboard_html}
+        </div>
+        <div id="logs-course" class="tab-content">
+            {logs_course_html}
+        </div>
+    </div>"""
+
+    if weekly_sidebar_entries:
+        body_content_html = f"""    <div class="weekly-shell">
+        <aside class="weekly-sidebar" aria-label="Weekly Reports History">
+            <details id="weekly-sidebar-panel" class="weekly-sidebar-panel" open>
+                <summary class="weekly-sidebar-header">
+                    <span class="weekly-sidebar-title">Reports History</span>
+                    <span class="weekly-sidebar-caret" aria-hidden="true">&#9660;</span>
+                </summary>
+                <nav id="weekly-sidebar-nav" aria-label="Weekly reports by year and month">
+                    {weekly_sidebar_initial_html}
+                </nav>
+            </details>
+        </aside>
+        <main class="weekly-main">
+            {main_tabs_html}
+        </main>
+    </div>
+    <script src="weekly_reports_index.js"></script>"""
+    else:
+        body_content_html = f"    {main_tabs_html}"
+
+    report_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weekly Course Changes Report - {year_week}</title>
+    <style>{css}</style>
+</head>
+<body>
+    <header class="audit-hero">
+        <div class="audit-hero-inner">
+            <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
+            <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
+            <a id="embedded-fullscreen-btn" class="embedded-fullscreen-btn" href="{html.escape(current_weekly_filename, quote=True)}" target="_blank" rel="noopener noreferrer" title="Open full-screen report in a new tab">Open Full Screen <span aria-hidden="true">&#8599;</span></a>
+            <h1>Weekly Course Changes Report</h1>
+            <p class="audit-hero-copy">
+                See what changed across your courses this week, what matters most,
+                and what may need your attention.
+            </p>
+        </div>
+    </header>
+    <nav class="nav">
+        <div class="nav-inner">
+            <div class="nav-left">
+                <div class="nav-links">
+                    <button class="active" onclick="switchTab('dashboard', this)">Summary</button>
+                    <button onclick="switchTab('logs-course', this)">Detailed Changes</button>
+                </div>
+            </div>
+            <div id="nav-stats-changes" class="nav-stats" aria-label="Report summary metrics">
+                <div class="nav-stat"><strong id="metric-changed">{courses_with_changes}</strong><span>Courses w/ Changes</span></div>
+                <div class="nav-stat"><strong id="metric-modified">{sum(total_changes_by_category.values())}</strong><span>Total Pages Modified</span></div>
+            </div>
+            <div class="nav-actions">
+                <select id="designerFilter" onchange="filterDesigner(this.value)" style="padding: 0.5rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; outline: none;">
+                    <option value="all">Select Designer</option>
+                    {"".join([f'<option value="{html.escape(d, quote=True)}">{html.escape(d)}</option>' for d in designers])}
+                </select>
+            </div>
+        </div>
+    </nav>
+{body_content_html}
+    <script>{js}</script>
+    <footer class="audit-footer">Generated from the {html.escape(report_date_display)} Canvas course comparison report.</footer>
+</body>
+</html>"""
+    return repair_report_mojibake(report_html)
+
+
+def generate_parity_html_report(
+    year_week: str,
+    courses_data: list,
+    default_designer: str = "all",
+    available_reports=None,
+    parity_fixed_summary=None,
+    parity_api_url: str = "",
+    parity_api_token: str = "",
+):
+    """Generate the dedicated Language Parity Audit HTML page (with Reports History
+    sidebar, Designer + Program filters, Intentional Differences, Fixed modal, and Excel export)."""
+    report_date_iso = str(year_week)[:10]
+    report_date_display = format_full_display_date(year_week) or str(year_week)
+    visual_css = load_report_asset_text("report_visual.css")
+    viking_watermark_uri = load_report_asset_data_uri("viking-watermark.png", "image/png")
+
     parity_pair_entries = {}
     for c in courses_data:
         parity = c.get("en_pt_parity")
@@ -2237,6 +2417,10 @@ def generate_html_report(
         ),
     )
 
+    designers = sorted({
+        d for entry in sorted_parity_pairs for d in entry["designers"] if d
+    } or {c.get("designer", "Unknown") for c in courses_data if c.get("designer")})
+
     parity_ordered_programs = _ordered_program_options(
         entry.get("programs") for entry in sorted_parity_pairs
     )
@@ -2259,12 +2443,10 @@ def generate_html_report(
             parity_courses_with_unmatched += 1
             parity_total_gaps += actionable
         high_cnt = int(stats.get("high_findings") or 0)
-        med_cnt = int(stats.get("medium_findings") or 0)
         matching_mode = str(parity.get("matching_mode") or "legacy_heuristic")
         raw_en_code = str(parity.get("en_code") or c.get("course_name", "")).strip().upper()
         en_code = html.escape(raw_en_code)
         en_code_js = html.escape(json.dumps(raw_en_code), quote=True)
-        pt_code = html.escape(str(parity.get("pt_code") or f"{raw_en_code}-PT"))
         designers_sorted = sorted(d for d in entry["designers"] if d)
         primary_designer = html.escape(c.get("designer", "Unknown"))
         designers_attr = html.escape("|".join(designers_sorted) or "Unknown", quote=True)
@@ -2320,51 +2502,330 @@ def generate_html_report(
     initial_fixed_count = int(fixed_summary_payload.get("fixed_count") or len(fixed_summary_payload.get("fixed_items") or []))
     fixed_banner_display = "flex" if initial_fixed_count > 0 else "none"
     fixed_word = "issue" if initial_fixed_count == 1 else "issues"
-
     empty_display = "none" if sorted_parity_pairs else "block"
-    parity_tab_html = f"""
-    <div class="parity-header-bar">
-        <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
-        <div class="parity-filter-bar">
-            <select id="parityProgramFilter" aria-label="Select Program" onchange="filterParityCards()">
-                <option value="all">Select Program</option>
-                {parity_program_options_html}
-            </select>
-        </div>
-    </div>
-    <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {fixed_banner_display};">
-        <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{initial_fixed_count}</a> <span id="parity-fixed-word">{fixed_word}</span>.</span>
-    </div>
-    {parity_cards_html}
-    <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
-        No EN/PT course pairs with TranslationIDs were found for the current filter.
-    </div>
-    <div id="parity-fixed-modal" class="parity-modal-backdrop" aria-hidden="true" onclick="if (event.target === this) closeParityFixedModal()">
-        <div class="parity-modal" role="dialog" aria-modal="true" aria-labelledby="parity-fixed-modal-title">
-            <div class="parity-modal-header">
-                <div>
-                    <h3 id="parity-fixed-modal-title" class="parity-modal-title">Fixed This Week</h3>
-                    <p id="parity-fixed-modal-subtitle" class="parity-modal-subtitle"></p>
-                </div>
-                <button type="button" class="parity-modal-close" aria-label="Close modal" onclick="closeParityFixedModal()">&times;</button>
-            </div>
-            <div class="parity-modal-body">
-                <table class="parity-modal-table">
-                    <thead>
-                        <tr>
-                            <th>Course</th>
-                            <th>Page</th>
-                            <th>Change Fixed</th>
-                        </tr>
-                    </thead>
-                    <tbody id="parity-fixed-modal-tbody"></tbody>
-                </table>
-            </div>
-        </div>
-    </div>
+
+    parity_sidebar_entries = list(available_reports) if available_reports else []
+    current_parity_filename = f"parity_report_{report_date_iso}.html"
+    parity_sidebar_initial_html = (
+        _render_weekly_sidebar_markup(parity_sidebar_entries, current_parity_filename)
+        if parity_sidebar_entries
+        else ""
+    )
+
+    css = """
+    :root {
+        --bg: #121212; --surface: #1e1e1e; --surface-hover: #2a2a2a;
+        --text: #e0e0e0; --text-muted: #9e9e9e; --accent: #bb86fc;
+        --border: #333;
+    }
+    body {
+        font-family: 'Inter', -apple-system, sans-serif;
+        background-color: var(--bg); color: var(--text);
+        margin: 0; padding: 0;
+    }
+    .nav {
+        background: rgba(30, 30, 30, 0.8); backdrop-filter: blur(10px);
+        position: sticky; top: 0; z-index: 100; padding: 1rem 2rem;
+        border-bottom: 1px solid var(--border);
+        display: flex; gap: 2rem; align-items: center; justify-content: space-between;
+    }
+    .nav-left { display: flex; gap: 1.5rem; align-items: center; }
+    .nav-links button, .nav-actions button {
+        background: none; border: none; color: var(--text-muted);
+        font-size: 1rem; cursor: pointer; padding: 0.5rem 1rem;
+        border-radius: 4px; transition: 0.2s;
+    }
+    .nav-links button.active { color: var(--accent); background: rgba(187, 134, 252, 0.1); }
+    .container { padding: 2rem; max-width: 1200px; margin: 0 auto; }
+    .accordion { margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+    .accordion-header {
+        padding: 1rem; cursor: pointer; display: flex; justify-content: space-between;
+        align-items: center; gap: 1rem;
+        background: rgba(255,255,255,0.02); transition: 0.2s; font-weight: 600;
+    }
+    .course-accordion-header { background: rgba(187, 134, 252, 0.05); font-size: 1.1rem; }
+    .course-header-meta { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
+    .parity-badge { background: rgba(100, 181, 246, 0.15); color: #64b5f6; border: 1px solid #64b5f6; padding: 0.3rem 0.8rem; border-radius: 20px; font-weight: bold; font-size: 0.8rem; white-space: nowrap; }
+    .accordion-content { display: none; padding: 1rem; border-top: 1px solid var(--border); }
+    """ + "\n" + visual_css + """
+    .parity-nav-filters {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .weekly-shell {
+        max-width: 1428px;
+        margin: 0 auto;
+        padding: 28px clamp(18px, 4vw, 56px) 56px;
+        display: grid;
+        grid-template-columns: 252px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+    }
+    .weekly-main { min-width: 0; }
+    .weekly-main > .container { padding: 0; max-width: none; margin: 0; }
+    .weekly-sidebar {
+        position: sticky;
+        top: 78px;
+        max-height: calc(100vh - 96px);
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 transparent;
+        background: var(--audit-paper);
+        border: 1px solid var(--audit-border);
+        border-radius: 14px;
+        padding: 16px 14px 14px;
+        box-shadow: 0 12px 32px rgba(16, 42, 67, 0.07);
+    }
+    .weekly-sidebar-header {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px 11px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--audit-border);
+        cursor: default;
+        user-select: none;
+    }
+    .weekly-sidebar-header::-webkit-details-marker { display: none; }
+    .weekly-sidebar-caret { display: none; font-size: 0.72rem; color: var(--audit-muted); transition: transform 0.18s ease; }
+    .weekly-sidebar-panel[open] > .weekly-sidebar-header .weekly-sidebar-caret { transform: rotate(180deg); }
+    .weekly-sidebar-title {
+        margin: 0; padding: 0; border: none;
+        font-size: 0.78rem; font-weight: 800; letter-spacing: 0.08em;
+        text-transform: uppercase; color: var(--audit-navy);
+    }
+    .weekly-chevron {
+        display: inline-block; width: 6px; height: 6px;
+        border-right: 1.8px solid var(--audit-muted);
+        border-bottom: 1.8px solid var(--audit-muted);
+        transform: rotate(-45deg);
+        transition: transform 0.18s ease, border-color 0.15s ease;
+        margin-right: 2px; flex-shrink: 0;
+    }
+    .weekly-year-group[open] > .weekly-year-summary .weekly-chevron,
+    .weekly-month-group[open] > .weekly-month-summary .weekly-chevron {
+        transform: rotate(45deg);
+        border-color: var(--audit-teal);
+    }
+    .weekly-year-group { margin-bottom: 8px; }
+    .weekly-year-group:last-child { margin-bottom: 0; }
+    .weekly-year-summary {
+        cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
+        padding: 7px 9px; border-radius: 9px; font-size: 0.88rem; font-weight: 800;
+        color: var(--audit-navy); background: #f8fafc; border: 1px solid #e6edf5; user-select: none;
+    }
+    .weekly-year-summary::-webkit-details-marker { display: none; }
+    .weekly-year-summary:hover { background: #eef4f9; border-color: #d5e0ec; }
+    .weekly-year-months { padding: 6px 0 2px 4px; }
+    .weekly-month-group { margin-bottom: 3px; }
+    .weekly-month-summary {
+        cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; padding: 6px 9px; border-radius: 8px; font-size: 0.83rem; font-weight: 700;
+        color: var(--audit-navy-2); user-select: none;
+    }
+    .weekly-month-summary::-webkit-details-marker { display: none; }
+    .weekly-month-summary:hover { background: #f1f5f9; color: var(--audit-navy); }
+    .weekly-month-meta { display: inline-flex; align-items: center; gap: 8px; }
+    .weekly-month-count {
+        display: inline-flex; align-items: center; justify-content: center;
+        min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
+        background: #eef2f6; color: var(--audit-muted); font-size: 0.7rem; font-weight: 700;
+    }
+    .weekly-month-group[open] > .weekly-month-summary .weekly-month-count {
+        background: var(--audit-teal-soft); color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-list {
+        display: flex; flex-direction: column; gap: 2px;
+        margin: 2px 0 6px 11px; padding: 2px 0 2px 10px; border-left: 2px solid #e2e8f0;
+    }
+    .weekly-sidebar-item {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 7px 11px; border-radius: 8px; font-size: 0.835rem; font-weight: 600;
+        text-decoration: none; color: var(--audit-ink); border: 1px solid transparent;
+    }
+    .weekly-sidebar-item.is-available:hover {
+        background: var(--audit-teal-soft); border-color: rgba(15, 118, 110, 0.18); color: var(--audit-teal-deep);
+    }
+    .weekly-sidebar-item.is-active {
+        background: linear-gradient(135deg, var(--audit-teal) 0%, #0d6a63 100%);
+        color: #ffffff; font-weight: 700; box-shadow: 0 4px 12px rgba(15, 118, 110, 0.24);
+    }
+    @media (max-width: 960px) {
+        .weekly-shell { grid-template-columns: 1fr; gap: 20px; }
+        .weekly-sidebar { position: static; max-height: none; padding: 12px 14px; }
+        .weekly-sidebar-header { cursor: pointer; padding: 2px 4px; margin-bottom: 0; }
+        .weekly-sidebar-panel[open] > .weekly-sidebar-header { margin-bottom: 8px; }
+        .weekly-sidebar-caret { display: inline-block; }
+    }
+    @media print {
+        .weekly-sidebar { display: none; }
+        .weekly-shell { display: block; padding: 0; }
+    }
     """
-    parity_tab_button = '<button onclick="switchTab(\'parity-tab\', this)">Language Parity Audit</button>'
-    parity_tab_panel = f'<div id="parity-tab" class="tab-content">{parity_tab_html}</div>'
+
+    page_js = """
+    function toggleAccordion(header) {
+        const content = header.nextElementSibling;
+        const icon = header.querySelector('.icon');
+        if (content.style.display === 'block') {
+            content.style.display = 'none';
+            if (icon) icon.textContent = '\\u25BC';
+        } else {
+            content.style.display = 'block';
+            if (icon) icon.textContent = '\\u25B2';
+        }
+    }
+
+    function filterParityCards(designerOverride) {
+        const dFilter = document.getElementById('designerFilter');
+        const designer = (designerOverride !== undefined) ? designerOverride : (dFilter ? dFilter.value : 'all');
+        const pFilter = document.getElementById('parityProgramFilter');
+        const activeProgram = pFilter ? pFilter.value : 'all';
+
+        let parityPairs = 0;
+        let unmatchedCourses = 0;
+        let totalGaps = 0;
+        document.querySelectorAll('.parity-course-card').forEach(el => {
+            const designersAttr = (el.getAttribute('data-designers') || el.getAttribute('data-designer') || '');
+            const cardDesigners = designersAttr.split('|').filter(Boolean);
+            const designerOk = (designer === 'all' || cardDesigners.includes(designer));
+            const progsAttr = (el.getAttribute('data-programs') || '');
+            const cardPrograms = progsAttr.split('|').filter(Boolean);
+            const programOk = (!activeProgram || activeProgram === 'all' || cardPrograms.includes(activeProgram));
+            const matches = designerOk && programOk;
+            el.style.display = matches ? 'block' : 'none';
+            if (matches) {
+                parityPairs++;
+                const gaps = parseInt(el.getAttribute('data-parity-gaps'), 10) || 0;
+                if (gaps > 0) {
+                    unmatchedCourses++;
+                    totalGaps += gaps;
+                }
+            }
+        });
+        const elUnmatched = document.getElementById('metric-parity-unmatched-courses');
+        if (elUnmatched) elUnmatched.textContent = unmatchedCourses;
+        const elTotalGaps = document.getElementById('metric-parity-total-gaps');
+        if (elTotalGaps) elTotalGaps.textContent = totalGaps;
+        const elParityEmpty = document.getElementById('parity-empty-state');
+        if (elParityEmpty) elParityEmpty.style.display = parityPairs ? 'none' : 'block';
+        if (typeof window.refreshParityFixedBanner === 'function') {
+            window.refreshParityFixedBanner();
+        }
+    }
+
+    const EMBEDDED_PARITY_REPORTS = __EMBEDDED_PARITY_REPORTS__;
+    const CURRENT_PARITY_FILENAME = __CURRENT_PARITY_FILENAME__;
+
+    function escapeSidebarHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderParitySidebar() {
+        const container = document.getElementById('parity-sidebar-nav');
+        if (!container) return;
+        const externalList = Array.isArray(window.PARITY_REPORTS_INDEX) ? window.PARITY_REPORTS_INDEX : null;
+        const entries = (externalList && externalList.length) ? externalList : EMBEDDED_PARITY_REPORTS;
+        if (!Array.isArray(entries) || !entries.length) return;
+
+        const currentPageFile = decodeURIComponent((window.location.pathname || '').split('/').pop() || '') || CURRENT_PARITY_FILENAME;
+        const byYear = {};
+        let activeYear = null;
+        let activeMonth = null;
+
+        entries.forEach(e => {
+            if (!e || !e.year || !e.month) return;
+            const yr = parseInt(e.year, 10);
+            const mo = parseInt(e.month, 10);
+            if (!byYear[yr]) byYear[yr] = {};
+            if (!byYear[yr][mo]) byYear[yr][mo] = [];
+            byYear[yr][mo].push(e);
+            if (currentPageFile && e.filename === currentPageFile) {
+                activeYear = yr;
+                activeMonth = mo;
+            }
+        });
+
+        const sortedYears = Object.keys(byYear).map(Number).sort((a, b) => b - a);
+        if (!sortedYears.length) return;
+        if (activeYear === null) {
+            activeYear = sortedYears[0];
+            activeMonth = Math.max(...Object.keys(byYear[activeYear]).map(Number));
+        }
+
+        let htmlOut = '';
+        sortedYears.forEach(yr => {
+            const yrOpen = (yr === activeYear) ? ' open' : '';
+            const sortedMonths = Object.keys(byYear[yr]).map(Number).sort((a, b) => b - a);
+            let monthsHtml = '';
+            sortedMonths.forEach(mo => {
+                const items = byYear[yr][mo].slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+                const monthName = (items[0] && items[0].month_name) || String(mo);
+                const moOpen = (yr === activeYear && mo === activeMonth) ? ' open' : '';
+                const itemsHtml = items.map(it => {
+                    const label = escapeSidebarHtml(it.label || it.date || '');
+                    const fname = String(it.filename || '');
+                    const isAct = (currentPageFile && fname === currentPageFile);
+                    if (isAct) {
+                        return `<span class="weekly-sidebar-item is-active" aria-current="page"><span class="weekly-sidebar-label">${label}</span></span>`;
+                    }
+                    return `<a class="weekly-sidebar-item is-available" href="${escapeSidebarHtml(fname)}"><span class="weekly-sidebar-label">${label}</span></a>`;
+                }).join('');
+                monthsHtml += `<details class="weekly-month-group"${moOpen}><summary class="weekly-month-summary"><span class="weekly-month-name">${escapeSidebarHtml(monthName)}</span><span class="weekly-month-meta"><span class="weekly-month-count">${items.length}</span><span class="weekly-chevron" aria-hidden="true"></span></span></summary><div class="weekly-sidebar-list">${itemsHtml}</div></details>`;
+            });
+            htmlOut += `<details class="weekly-year-group"${yrOpen}><summary class="weekly-year-summary"><span>${yr}</span><span class="weekly-chevron" aria-hidden="true"></span></summary><div class="weekly-year-months">${monthsHtml}</div></details>`;
+        });
+        container.innerHTML = htmlOut;
+    }
+
+    function syncParitySidebarResponsiveState() {
+        const panel = document.getElementById('parity-sidebar-panel');
+        if (!panel || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 960px)');
+        panel.open = !mq.matches;
+        const onChange = (e) => { panel.open = !e.matches; };
+        if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', onChange);
+        } else if (typeof mq.addListener === 'function') {
+            mq.addListener(onChange);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        try {
+            if (window.self !== window.top) {
+                document.body.classList.add('is-embedded');
+            }
+        } catch (_) {
+            document.body.classList.add('is-embedded');
+        }
+        const fsBtn = document.getElementById('embedded-fullscreen-btn');
+        if (fsBtn) fsBtn.href = window.location.href;
+        syncParitySidebarResponsiveState();
+        renderParitySidebar();
+        const dFilter = document.getElementById('designerFilter');
+        if (dFilter) {
+            dFilter.value = __DEFAULT_DESIGNER__;
+        }
+        filterParityCards();
+    });
+    """
+
+    page_js = (
+        page_js
+        .replace("__EMBEDDED_PARITY_REPORTS__", json.dumps(parity_sidebar_entries))
+        .replace("__CURRENT_PARITY_FILENAME__", json.dumps(current_parity_filename))
+        .replace("__DEFAULT_DESIGNER__", json.dumps(default_designer))
+    )
+
     parity_client_js = build_parity_client_js(
         parity_client_data,
         fixed_summary_payload,
@@ -2372,58 +2833,72 @@ def generate_html_report(
         api_url=parity_api_url,
         api_token=parity_api_token,
     )
-    
-    weekly_sidebar_entries = list(available_reports) if available_reports else []
-    current_weekly_filename = f"report_{report_date_iso}.html"
-    weekly_sidebar_initial_html = (
-        _render_weekly_sidebar_markup(weekly_sidebar_entries, current_weekly_filename)
-        if weekly_sidebar_entries
-        else ""
-    )
 
-    js = (
-        js.replace('{default_designer}', default_designer)
-          .replace('__EMBEDDED_WEEKLY_REPORTS__', json.dumps(weekly_sidebar_entries))
-          .replace('__CURRENT_WEEKLY_FILENAME__', json.dumps(current_weekly_filename))
-    )
-
-    main_tabs_html = f"""<div class="container">
-        <div id="dashboard" class="tab-content active">
-            {dashboard_html}
+    parity_panel_html = f"""<div class="container">
+        <div id="parity-tab" class="tab-content active">
+            <div class="parity-header-bar">
+                <h2 class="course-changes-heading">Language Parity Audit<span class="comparison-heading-subtitle">As of {html.escape(report_date_display)}</span></h2>
+            </div>
+            <div id="parity-fixed-banner" class="parity-fixed-banner" style="display: {fixed_banner_display};">
+                <span>Congratulations! This week you fixed <a href="#" id="parity-fixed-trigger" class="parity-fixed-link" onclick="openParityFixedModal(event)">{initial_fixed_count}</a> <span id="parity-fixed-word">{fixed_word}</span>.</span>
+            </div>
+            {parity_cards_html}
+            <div id="parity-empty-state" class="parity-empty-card" style="display: {empty_display};">
+                No EN/PT course pairs with TranslationIDs were found for the current filter.
+            </div>
+            <div id="parity-fixed-modal" class="parity-modal-backdrop" aria-hidden="true" onclick="if (event.target === this) closeParityFixedModal()">
+                <div class="parity-modal" role="dialog" aria-modal="true" aria-labelledby="parity-fixed-modal-title">
+                    <div class="parity-modal-header">
+                        <div>
+                            <h3 id="parity-fixed-modal-title" class="parity-modal-title">Fixed This Week</h3>
+                            <p id="parity-fixed-modal-subtitle" class="parity-modal-subtitle"></p>
+                        </div>
+                        <button type="button" class="parity-modal-close" aria-label="Close modal" onclick="closeParityFixedModal()">&times;</button>
+                    </div>
+                    <div class="parity-modal-body">
+                        <table class="parity-modal-table">
+                            <thead>
+                                <tr>
+                                    <th>Course</th>
+                                    <th>Page</th>
+                                    <th>Change Fixed</th>
+                                </tr>
+                            </thead>
+                            <tbody id="parity-fixed-modal-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
-        <div id="logs-course" class="tab-content">
-            {logs_course_html}
-        </div>
-        {parity_tab_panel}
     </div>"""
 
-    if weekly_sidebar_entries:
+    if parity_sidebar_entries:
         body_content_html = f"""    <div class="weekly-shell">
-        <aside class="weekly-sidebar" aria-label="Weekly Reports History">
-            <details id="weekly-sidebar-panel" class="weekly-sidebar-panel" open>
+        <aside class="weekly-sidebar" aria-label="Language Parity Reports History">
+            <details id="parity-sidebar-panel" class="weekly-sidebar-panel" open>
                 <summary class="weekly-sidebar-header">
                     <span class="weekly-sidebar-title">Reports History</span>
                     <span class="weekly-sidebar-caret" aria-hidden="true">&#9660;</span>
                 </summary>
-                <nav id="weekly-sidebar-nav" aria-label="Weekly reports by year and month">
-                    {weekly_sidebar_initial_html}
+                <nav id="parity-sidebar-nav" aria-label="Language parity reports by year and month">
+                    {parity_sidebar_initial_html}
                 </nav>
             </details>
         </aside>
         <main class="weekly-main">
-            {main_tabs_html}
+            {parity_panel_html}
         </main>
     </div>
-    <script src="weekly_reports_index.js"></script>"""
+    <script src="parity_reports_index.js"></script>"""
     else:
-        body_content_html = f"    {main_tabs_html}"
+        body_content_html = f"    {parity_panel_html}"
 
     report_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Weekly Course Changes Report - {year_week}</title>
+    <title>Language Parity Audit - {year_week}</title>
     <style>{css}</style>
 </head>
 <body>
@@ -2431,11 +2906,11 @@ def generate_html_report(
         <div class="audit-hero-inner">
             <img class="viking-watermark" alt="" aria-hidden="true" src="{viking_watermark_uri}">
             <time id="ui-report-date" class="audit-report-date" datetime="{html.escape(report_date_iso, quote=True)}">{html.escape(report_date_display)}</time>
-            <a id="embedded-fullscreen-btn" class="embedded-fullscreen-btn" href="{html.escape(current_weekly_filename, quote=True)}" target="_blank" rel="noopener noreferrer" title="Open full-screen report in a new tab">Open Full Screen <span aria-hidden="true">&#8599;</span></a>
-            <h1>Weekly Course Changes Report</h1>
+            <a id="embedded-fullscreen-btn" class="embedded-fullscreen-btn" href="{html.escape(current_parity_filename, quote=True)}" target="_blank" rel="noopener noreferrer" title="Open full-screen report in a new tab">Open Full Screen <span aria-hidden="true">&#8599;</span></a>
+            <h1>Language Parity Audit</h1>
             <p class="audit-hero-copy">
-                See what changed across your courses this week, what matters most,
-                and what may need your attention.
+                Compare Portuguese courses against their canonical English versions,
+                mark intentional differences, and track weekly fixes.
             </p>
         </div>
     </header>
@@ -2443,31 +2918,31 @@ def generate_html_report(
         <div class="nav-inner">
             <div class="nav-left">
                 <div class="nav-links">
-                    <button class="active" onclick="switchTab('dashboard', this)">Summary</button>
-                    <button onclick="switchTab('logs-course', this)">Detailed Changes</button>
-                    {parity_tab_button}
+                    <button class="active" type="button">Language Parity Audit</button>
                 </div>
             </div>
-            <div id="nav-stats-changes" class="nav-stats" aria-label="Report summary metrics">
-                <div class="nav-stat"><strong id="metric-changed">{courses_with_changes}</strong><span>Courses w/ Changes</span></div>
-                <div class="nav-stat"><strong id="metric-modified">{sum(total_changes_by_category.values())}</strong><span>Total Pages Modified</span></div>
-            </div>
-            <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics" style="display: none;">
+            <div id="nav-stats-parity" class="nav-stats" aria-label="Language parity summary metrics">
                 <div class="nav-stat"><strong id="metric-parity-unmatched-courses">{parity_courses_with_unmatched}</strong><span>Courses with Unmatched Items</span></div>
                 <div class="nav-stat"><strong id="metric-parity-total-gaps">{parity_total_gaps}</strong><span>Total Gaps Across Languages</span></div>
             </div>
             <div class="nav-actions">
-                <select id="designerFilter" onchange="filterDesigner(this.value)" style="padding: 0.5rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; outline: none;">
-                    <option value="all">Select Designer</option>
-                    {"".join([f'<option value="{html.escape(d, quote=True)}">{html.escape(d)}</option>' for d in designers])}
-                </select>
+                <div class="parity-nav-filters">
+                    <select id="parityProgramFilter" aria-label="Select Program" onchange="filterParityCards()">
+                        <option value="all">Select Program</option>
+                        {parity_program_options_html}
+                    </select>
+                    <select id="designerFilter" aria-label="Select Designer" onchange="filterParityCards(this.value)" style="padding: 0.5rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; outline: none;">
+                        <option value="all">Select Designer</option>
+                        {"".join([f'<option value="{html.escape(d, quote=True)}">{html.escape(d)}</option>' for d in designers])}
+                    </select>
+                </div>
             </div>
         </div>
     </nav>
 {body_content_html}
-    <script>{js}</script>
+    <script>{page_js}</script>
     <script>{parity_client_js}</script>
-    <footer class="audit-footer">Generated from the {html.escape(report_date_display)} Canvas course comparison report.</footer>
+    <footer class="audit-footer">Generated as of {html.escape(report_date_display)} &mdash; Language Parity Audit.</footer>
 </body>
 </html>"""
     return repair_report_mojibake(report_html)

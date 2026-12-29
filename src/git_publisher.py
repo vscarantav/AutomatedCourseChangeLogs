@@ -16,9 +16,12 @@ from typing import Iterable, List, Optional, Tuple
 # Relative path patterns that the automated publisher is allowed to stage.
 _ALLOWED_REL_PATTERNS = (
     re.compile(r"^reports/index\.html$"),
+    re.compile(r"^reports/parity\.html$"),
     re.compile(r"^reports/report_\d{4}-\d{2}-\d{2}\.html$"),
+    re.compile(r"^reports/parity_report_\d{4}-\d{2}-\d{2}\.html$"),
     re.compile(r"^reports/term_report_[^/\\]+\.html$"),
     re.compile(r"^reports/weekly_reports_index\.js$"),
+    re.compile(r"^reports/parity_reports_index\.js$"),
     re.compile(r"^reports/term_reports_index\.js$"),
     re.compile(r"^data/parity_state\.json$"),
     re.compile(r"^data/parity_history/\d{4}-\d{2}-\d{2}\.json$"),
