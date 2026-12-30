@@ -309,21 +309,25 @@ def _classify_highlight_status(item):
 
 
 PARITY_INTENTIONAL_ACTION = "Intentional difference, keep as is"
+PARITY_OTHER_ACTION = "Other"
 PARITY_ACTION_OPTIONS = {
     "missing_pt": [
         "Add to Portuguese",
         "Remove from English",
         PARITY_INTENTIONAL_ACTION,
+        PARITY_OTHER_ACTION,
     ],
     "extra_pt": [
         "Add to English",
         "Remove from Portuguese",
         PARITY_INTENTIONAL_ACTION,
+        PARITY_OTHER_ACTION,
     ],
     "drift": [
         PARITY_INTENTIONAL_ACTION,
         "Fix Portuguese to match English",
         "Fix English to match Portuguese",
+        PARITY_OTHER_ACTION,
     ],
 }
 _PARITY_ACTION_ALIASES = {
@@ -331,6 +335,18 @@ _PARITY_ACTION_ALIASES = {
     "Fix PT to match EN": "Fix Portuguese to match English",
     "Fix EN to match PT": "Fix English to match Portuguese",
 }
+
+
+def _is_other_parity_action(action_val):
+    val = str(action_val or "").strip()
+    return val == PARITY_OTHER_ACTION or val.startswith(f"{PARITY_OTHER_ACTION}:")
+
+
+def _extract_other_instructions(action_val):
+    val = str(action_val or "").strip()
+    if val.startswith(f"{PARITY_OTHER_ACTION}:"):
+        return val[len(PARITY_OTHER_ACTION) + 1:].strip()
+    return ""
 
 
 def _resolve_parity_action(item):
@@ -351,15 +367,32 @@ def _render_parity_action_select(course_code, disc_id, source_section, selected_
     course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
     disc_id_js = html.escape(json.dumps(str(disc_id or "")), quote=True)
     selected = str(selected_action or "").strip()
-    opts_html = [f"<option value=''{'' if selected else ' selected'}>Select action…</option>"]
+    is_other = _is_other_parity_action(selected)
+    select_val = PARITY_OTHER_ACTION if is_other else selected
+    opts_html = [f"<option value=''{'' if select_val else ' selected'}>Select action…</option>"]
     for opt in options:
-        sel = " selected" if selected == opt else ""
+        sel = " selected" if select_val == opt else ""
         safe_opt = html.escape(opt, quote=True)
         opts_html.append(f"<option value='{safe_opt}'{sel}>{html.escape(opt)}</option>")
+    other_note_html = ""
+    if is_other:
+        instr = _extract_other_instructions(selected)
+        if instr:
+            other_note_html = (
+                f"<div class='parity-other-saved'>"
+                f"<div class='parity-other-saved-label'>Instructions</div>"
+                f"<div class='parity-other-saved-text'>{html.escape(instr)}</div>"
+                f"<button type='button' class='parity-other-edit-btn' "
+                f"onclick=\"window.editParityOtherAction(this, {course_js}, {disc_id_js})\">Edit</button>"
+                f"</div>"
+            )
     return (
+        f"<div class='parity-action-control' data-disc-id='{html.escape(str(disc_id or ''), quote=True)}'>"
         f"<select class='parity-action-select' aria-label='Select action' "
-        f"onchange=\"window.setParityAction({course_js}, {disc_id_js}, this.value)\">"
+        f"onchange=\"window.onParityActionChange(this, {course_js}, {disc_id_js})\">"
         f"{''.join(opts_html)}</select>"
+        f"{other_note_html}"
+        f"</div>"
     )
 
 

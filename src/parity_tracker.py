@@ -20,21 +20,25 @@ HISTORY_REL_DIR = os.path.join("data", "parity_history")
 SNAPSHOT_FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
 INTENTIONAL_ACTION = "Intentional difference, keep as is"
+OTHER_ACTION = "Other"
 PARITY_ACTION_OPTIONS = {
     "missing_pt": [
         "Add to Portuguese",
         "Remove from English",
         INTENTIONAL_ACTION,
+        OTHER_ACTION,
     ],
     "extra_pt": [
         "Add to English",
         "Remove from Portuguese",
         INTENTIONAL_ACTION,
+        OTHER_ACTION,
     ],
     "drift": [
         INTENTIONAL_ACTION,
         "Fix Portuguese to match English",
         "Fix English to match Portuguese",
+        OTHER_ACTION,
     ],
 }
 _LEGACY_ACTION_ALIASES = {

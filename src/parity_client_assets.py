@@ -25,21 +25,25 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     const LOCAL_STORAGE_KEY = 'acc_parity_actions_v2';
     const LEGACY_STORAGE_KEY = 'acc_parity_intentional_v1';
     const INTENTIONAL_ACTION = 'Intentional difference, keep as is';
+    const OTHER_ACTION = 'Other';
     const ACTION_OPTIONS = {
         missing_pt: [
             'Add to Portuguese',
             'Remove from English',
-            INTENTIONAL_ACTION
+            INTENTIONAL_ACTION,
+            OTHER_ACTION
         ],
         extra_pt: [
             'Add to English',
             'Remove from Portuguese',
-            INTENTIONAL_ACTION
+            INTENTIONAL_ACTION,
+            OTHER_ACTION
         ],
         drift: [
             INTENTIONAL_ACTION,
             'Fix Portuguese to match English',
-            'Fix English to match Portuguese'
+            'Fix English to match Portuguese',
+            OTHER_ACTION
         ]
     };
     const LEGACY_ACTION_ALIASES = {
@@ -247,6 +251,19 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         }
     }
 
+    function isOtherAction(val) {
+        const s = String(val || '').trim();
+        return s === OTHER_ACTION || s.indexOf(`${OTHER_ACTION}:`) === 0;
+    }
+
+    function extractOtherInstructions(val) {
+        const s = String(val || '').trim();
+        if (s.indexOf(`${OTHER_ACTION}:`) === 0) {
+            return s.slice(OTHER_ACTION.length + 1).trim();
+        }
+        return '';
+    }
+
     function getAction(discId) {
         return (discId && actionMap[discId] && actionMap[discId].action) ? actionMap[discId].action : '';
     }
@@ -259,11 +276,29 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         const opts = ACTION_OPTIONS[sourceSection] || [];
         if (!opts.length) return '';
         const selected = String(selectedAction || '').trim();
-        const optsHtml = [`<option value=""${selected ? '' : ' selected'}>Select action\u2026</option>`]
+        const isOther = isOtherAction(selected);
+        const selectVal = isOther ? OTHER_ACTION : selected;
+        const optsHtml = [`<option value=""${selectVal ? '' : ' selected'}>Select action\u2026</option>`]
             .concat(opts.map(opt =>
-                `<option value="${escHtml(opt)}"${selected === opt ? ' selected' : ''}>${escHtml(opt)}</option>`
+                `<option value="${escHtml(opt)}"${selectVal === opt ? ' selected' : ''}>${escHtml(opt)}</option>`
             )).join('');
-        return `<select class="parity-action-select" aria-label="Select action" onchange="window.setParityAction(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(discId))}, this.value)">${optsHtml}</select>`;
+        const courseArg = escHtml(JSON.stringify(courseCode));
+        const discArg = escHtml(JSON.stringify(discId));
+        let otherSavedHtml = '';
+        if (isOther) {
+            const instr = extractOtherInstructions(selected);
+            if (instr) {
+                otherSavedHtml = `<div class="parity-other-saved">`
+                    + `<div class="parity-other-saved-label">Instructions</div>`
+                    + `<div class="parity-other-saved-text">${escHtml(instr)}</div>`
+                    + `<button type="button" class="parity-other-edit-btn" onclick="window.editParityOtherAction(this, ${courseArg}, ${discArg})">Edit</button>`
+                    + `</div>`;
+            }
+        }
+        return `<div class="parity-action-control" data-disc-id="${escHtml(discId)}">`
+            + `<select class="parity-action-select" aria-label="Select action" onchange="window.onParityActionChange(this, ${courseArg}, ${discArg})">${optsHtml}</select>`
+            + otherSavedHtml
+            + `</div>`;
     }
 
     function buildMissingOrExtraSectionHtml(courseCode, items, sectionKind) {
@@ -716,6 +751,76 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         persistActionRemote(payload);
     }
 
+    function openParityOtherBox(controlEl, courseCode, discId) {
+        if (!controlEl) return;
+        const existingSaved = controlEl.querySelector('.parity-other-saved');
+        if (existingSaved) existingSaved.style.display = 'none';
+        let box = controlEl.querySelector('.parity-other-box');
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'parity-other-box';
+            const courseArg = escHtml(JSON.stringify(courseCode));
+            const discArg = escHtml(JSON.stringify(discId));
+            box.innerHTML = `<label class="parity-other-label">Instructions</label>`
+                + `<textarea class="parity-other-input" rows="2" placeholder="Enter instructions\u2026"></textarea>`
+                + `<div class="parity-other-actions">`
+                + `<button type="button" class="parity-other-save-btn" onclick="window.saveParityOtherAction(this, ${courseArg}, ${discArg})">Save Decision</button>`
+                + `<button type="button" class="parity-other-cancel-btn" onclick="window.cancelParityOtherAction(this, ${courseArg}, ${discArg})">Cancel</button>`
+                + `</div>`;
+            controlEl.appendChild(box);
+        }
+        const input = box.querySelector('.parity-other-input');
+        if (input) {
+            input.value = extractOtherInstructions(getAction(discId));
+            input.focus();
+        }
+    }
+
+    function onParityActionChange(selectEl, courseCode, discId) {
+        const val = String((selectEl && selectEl.value) || '').trim();
+        const controlEl = selectEl && selectEl.closest ? selectEl.closest('.parity-action-control') : null;
+        if (val === OTHER_ACTION) {
+            openParityOtherBox(controlEl, courseCode, discId);
+            return;
+        }
+        if (controlEl) {
+            const box = controlEl.querySelector('.parity-other-box');
+            if (box) box.remove();
+        }
+        setParityAction(courseCode, discId, val);
+    }
+
+    function editParityOtherAction(btnEl, courseCode, discId) {
+        const controlEl = btnEl && btnEl.closest ? btnEl.closest('.parity-action-control') : null;
+        openParityOtherBox(controlEl, courseCode, discId);
+    }
+
+    function saveParityOtherAction(btnEl, courseCode, discId) {
+        const controlEl = btnEl && btnEl.closest ? btnEl.closest('.parity-action-control') : null;
+        const input = controlEl ? controlEl.querySelector('.parity-other-input') : null;
+        const instr = String((input && input.value) || '').trim();
+        if (!instr) {
+            showSyncToast('Please enter instructions before saving.');
+            if (input) input.focus();
+            return;
+        }
+        setParityAction(courseCode, discId, `${OTHER_ACTION}: ${instr}`);
+    }
+
+    function cancelParityOtherAction(btnEl, courseCode, discId) {
+        const controlEl = btnEl && btnEl.closest ? btnEl.closest('.parity-action-control') : null;
+        if (!controlEl) return;
+        const box = controlEl.querySelector('.parity-other-box');
+        if (box) box.remove();
+        const existingSaved = controlEl.querySelector('.parity-other-saved');
+        if (existingSaved) existingSaved.style.display = '';
+        const selectEl = controlEl.querySelector('.parity-action-select');
+        if (selectEl) {
+            const prev = getAction(discId);
+            selectEl.value = isOtherAction(prev) ? OTHER_ACTION : prev;
+        }
+    }
+
     function toggleParityIntentional(courseCode, discId, checked) {
         setParityAction(courseCode, discId, checked ? INTENTIONAL_ACTION : '');
     }
@@ -1106,6 +1211,10 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     }
 
     // Expose public handlers for inline HTML event attributes
+    window.onParityActionChange = onParityActionChange;
+    window.editParityOtherAction = editParityOtherAction;
+    window.saveParityOtherAction = saveParityOtherAction;
+    window.cancelParityOtherAction = cancelParityOtherAction;
     window.setParityAction = setParityAction;
     window.toggleParityIntentional = toggleParityIntentional;
     window.openParityFixedModal = openParityFixedModal;

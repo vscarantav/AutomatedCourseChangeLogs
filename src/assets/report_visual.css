@@ -1529,9 +1529,9 @@ code {
 
 .parity-action-inline {
     display: inline-flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
-    padding: 5px 10px;
+    padding: 6px 10px;
     border-radius: 8px;
     border: 1px solid var(--audit-border);
     background: #f8fafc;
@@ -1547,6 +1547,125 @@ code {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
+    padding-top: 7px;
+}
+
+.parity-action-control {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.parity-other-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid #bae6fd;
+    background: #f0f9ff;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.parity-other-label {
+    color: var(--audit-navy);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.parity-other-input {
+    width: 100%;
+    min-height: 54px;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: var(--audit-ink);
+    font-family: inherit;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    resize: vertical;
+}
+
+.parity-other-input:focus {
+    outline: none;
+    border-color: #0284c7;
+    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.parity-other-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.parity-other-save-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #0284c7;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.parity-other-save-btn:hover {
+    background: #0369a1;
+}
+
+.parity-other-cancel-btn,
+.parity-other-edit-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: var(--audit-muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.parity-other-cancel-btn:hover,
+.parity-other-edit-btn:hover {
+    border-color: #94a3b8;
+    color: var(--audit-navy);
+}
+
+.parity-other-saved {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #dbeafe;
+    background: #f8fafc;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    white-space: normal;
+}
+
+.parity-other-saved-label {
+    color: var(--audit-muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.parity-other-saved-text {
+    color: var(--audit-ink);
+    word-break: break-word;
+    white-space: pre-wrap;
 }
 
 .parity-intentional-cb {

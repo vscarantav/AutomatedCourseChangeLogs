@@ -1070,18 +1070,21 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("Add to Portuguese", missing_sec)
         self.assertIn("Remove from English", missing_sec)
         self.assertIn("Intentional difference, keep as is", missing_sec)
+        self.assertIn("<option value='Other'>Other</option>", missing_sec)
 
         self.assertIn('<span class="parity-section-count">1</span>', extra_sec)
         self.assertIn("Open Extra PT Page", extra_sec)
         self.assertIn("Add to English", extra_sec)
         self.assertIn("Remove from Portuguese", extra_sec)
         self.assertIn("Intentional difference, keep as is", extra_sec)
+        self.assertIn("<option value='Other'>Other</option>", extra_sec)
 
         self.assertIn('<span class="parity-section-count">1</span>', diff_sec)
         self.assertIn("COMM150-007", diff_sec)
         self.assertIn("Intentional difference, keep as is", diff_sec)
         self.assertIn("Fix Portuguese to match English", diff_sec)
         self.assertIn("Fix English to match Portuguese", diff_sec)
+        self.assertIn("<option value='Other'>Other</option>", diff_sec)
 
         # Without Translation ID has no Action dropdown
         self.assertIn('<span class="parity-section-count">1</span>', no_tid_sec)
@@ -1122,6 +1125,17 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertNotIn("name: 'Without Translation ID'", excel_fn)
         self.assertNotIn("name: 'Aligned'", excel_fn)
         self.assertIn("window.setParityAction = setParityAction;", report)
+        self.assertIn("window.onParityActionChange = onParityActionChange;", report)
+        self.assertIn("window.saveParityOtherAction = saveParityOtherAction;", report)
+        self.assertIn("Save Decision", report)
+
+        # Saved "Other: <instructions>" routes to Actions with Other selected and Instructions displayed
+        course["en_pt_parity"]["page_rows"][0]["action"] = "Other: Update link to 2027 handbook"
+        report_other = generate_parity_html_report("2026-12-28", [course])
+        other_actions_sec = report_other.split('class="parity-section-group parity-section-actions"', 1)[1].split("parity-section-intentional", 1)[0]
+        self.assertIn("<option value='Other' selected>Other</option>", other_actions_sec)
+        self.assertIn("Update link to 2027 handbook", other_actions_sec)
+        self.assertIn("parity-other-saved", other_actions_sec)
 
 
 if __name__ == "__main__":
