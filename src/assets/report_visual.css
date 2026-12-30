@@ -738,28 +738,39 @@ h2 {
 
 .parity-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
-    font-size: .86rem;
+    font-size: .85rem;
 }
 
 .parity-table th {
-    padding: 9px 12px;
+    padding: 9px 10px;
     text-align: left;
-    font-size: .76rem;
+    font-size: .74rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: .04em;
     color: var(--audit-muted);
     background: #fbfdfe;
     border-bottom: 1px solid var(--audit-border);
-    white-space: nowrap;
+    white-space: normal;
+    line-height: 1.25;
 }
 
+.parity-table th:nth-child(1) { width: 15%; }
+.parity-table th:nth-child(2) { width: 18%; }
+.parity-table th:nth-child(3) { width: 19%; }
+.parity-table th:nth-child(4) { width: 13%; }
+.parity-table th:nth-child(5) { width: 18%; }
+.parity-table th:nth-child(6) { width: 17%; }
+
 .parity-table td {
-    padding: 9px 12px;
+    padding: 9px 10px;
     border-bottom: 1px solid #eef2f6;
     color: var(--audit-ink);
     vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .parity-table tr:last-child td {
@@ -1148,8 +1159,6 @@ h2 {
 }
 
 .parity-table td.parity-location-merged {
-    min-width: 190px;
-    max-width: 240px;
     background: #fbfdfe;
     border-right: 1px solid var(--audit-border);
     vertical-align: middle;
@@ -1469,21 +1478,30 @@ code {
 .parity-intentional-cell {
     text-align: left;
     vertical-align: middle !important;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .parity-action-select {
-    min-width: 195px;
-    max-width: 240px;
-    padding: 6px 10px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
     border-radius: 8px;
     border: 1px solid #cbd5e1;
     background: #ffffff;
     color: var(--audit-navy);
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 600;
+    text-overflow: ellipsis;
     cursor: pointer;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.parity-action-inline .parity-action-select {
+    width: auto;
+    min-width: 210px;
+    max-width: 280px;
 }
 
 .parity-action-select:hover {

@@ -28,14 +28,19 @@ PARITY_ACTION_OPTIONS = {
     ],
     "extra_pt": [
         "Add to English",
-        "Remove from PT",
+        "Remove from Portuguese",
         INTENTIONAL_ACTION,
     ],
     "drift": [
         INTENTIONAL_ACTION,
-        "Fix PT to match EN",
-        "Fix EN to match PT",
+        "Fix Portuguese to match English",
+        "Fix English to match Portuguese",
     ],
+}
+_LEGACY_ACTION_ALIASES = {
+    "Remove from PT": "Remove from Portuguese",
+    "Fix PT to match EN": "Fix Portuguese to match English",
+    "Fix EN to match PT": "Fix English to match Portuguese",
 }
 
 
@@ -45,7 +50,7 @@ def normalize_parity_action(entry: Optional[dict]) -> str:
         return ""
     raw = str(entry.get("action") or "").strip()
     if raw:
-        return raw
+        return _LEGACY_ACTION_ALIASES.get(raw, raw)
     if entry.get("intentional"):
         return INTENTIONAL_ACTION
     return ""

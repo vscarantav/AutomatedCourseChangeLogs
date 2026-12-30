@@ -296,7 +296,7 @@ class ParityTrackerTests(unittest.TestCase):
             drift_id = w1["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["id"]
 
             # Mark missing_id as Intentional (moves to Intentional Differences -> fixed),
-            # and drift_id as "Fix PT to match EN" (moves to Actions -> still open!)
+            # and drift_id as "Fix Portuguese to match English" (moves to Actions -> still open!)
             state = load_parity_state(tmp)
             state["actions"][missing_id] = {
                 "id": missing_id,
@@ -305,7 +305,7 @@ class ParityTrackerTests(unittest.TestCase):
             }
             state["actions"][drift_id] = {
                 "id": drift_id,
-                "action": "Fix PT to match EN",
+                "action": "Fix Portuguese to match English",
                 "intentional": False,
             }
 
@@ -325,7 +325,7 @@ class ParityTrackerTests(unittest.TestCase):
             res = apply_parity_tracking(tmp, [w2], "2026-12-21", state=state)
             self.assertEqual(w2["en_pt_parity"]["page_rows"][0]["action"], "Intentional difference, keep as is")
             self.assertTrue(w2["en_pt_parity"]["page_rows"][0]["intentional"])
-            self.assertEqual(w2["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["action"], "Fix PT to match EN")
+            self.assertEqual(w2["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["action"], "Fix Portuguese to match English")
             self.assertFalse(w2["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["intentional"])
             # Only missing_id counted as fixed (intentional); drift_id with non-intentional Action stays open
             self.assertEqual(res["fixed_summary"]["fixed_count"], 1)

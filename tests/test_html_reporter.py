@@ -1003,7 +1003,7 @@ class HtmlReporterTests(unittest.TestCase):
                     "pt_title": "Actioned Extra PT Page",
                     "status": "extra_pt",
                     "detail": "Extra in PT",
-                    "action": "Remove from PT",
+                    "action": "Remove from Portuguese",
                     "discrepancies": [],
                 },
                 {
@@ -1040,7 +1040,7 @@ class HtmlReporterTests(unittest.TestCase):
                             "portuguese": "Atualize",
                             "discrepancy_type": "Different Content",
                             "description": "Fix EN.",
-                            "action": "Fix EN to match PT",
+                            "action": "Fix English to match Portuguese",
                         },
                     ],
                 },
@@ -1073,14 +1073,14 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn('<span class="parity-section-count">1</span>', extra_sec)
         self.assertIn("Open Extra PT Page", extra_sec)
         self.assertIn("Add to English", extra_sec)
-        self.assertIn("Remove from PT", extra_sec)
+        self.assertIn("Remove from Portuguese", extra_sec)
         self.assertIn("Intentional difference, keep as is", extra_sec)
 
         self.assertIn('<span class="parity-section-count">1</span>', diff_sec)
         self.assertIn("COMM150-007", diff_sec)
         self.assertIn("Intentional difference, keep as is", diff_sec)
-        self.assertIn("Fix PT to match EN", diff_sec)
-        self.assertIn("Fix EN to match PT", diff_sec)
+        self.assertIn("Fix Portuguese to match English", diff_sec)
+        self.assertIn("Fix English to match Portuguese", diff_sec)
 
         # Without Translation ID has no Action dropdown
         self.assertIn('<span class="parity-section-count">1</span>', no_tid_sec)
@@ -1092,8 +1092,8 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("Actioned Extra PT Page", actions_sec)
         self.assertIn("COMM150-008", actions_sec)
         self.assertIn("<option value='Add to Portuguese' selected>", actions_sec)
-        self.assertIn("<option value='Remove from PT' selected>", actions_sec)
-        self.assertIn("<option value='Fix EN to match PT' selected>", actions_sec)
+        self.assertIn("<option value='Remove from Portuguese' selected>", actions_sec)
+        self.assertIn("<option value='Fix English to match Portuguese' selected>", actions_sec)
 
         # Intentional Differences receives intentional items from Missing in PT & Extra in PT too
         self.assertIn('<span class="parity-section-count">2</span>', int_sec)

@@ -317,14 +317,19 @@ PARITY_ACTION_OPTIONS = {
     ],
     "extra_pt": [
         "Add to English",
-        "Remove from PT",
+        "Remove from Portuguese",
         PARITY_INTENTIONAL_ACTION,
     ],
     "drift": [
         PARITY_INTENTIONAL_ACTION,
-        "Fix PT to match EN",
-        "Fix EN to match PT",
+        "Fix Portuguese to match English",
+        "Fix English to match Portuguese",
     ],
+}
+_PARITY_ACTION_ALIASES = {
+    "Remove from PT": "Remove from Portuguese",
+    "Fix PT to match EN": "Fix Portuguese to match English",
+    "Fix EN to match PT": "Fix English to match Portuguese",
 }
 
 
@@ -333,7 +338,7 @@ def _resolve_parity_action(item):
         return ""
     raw = str(item.get("action") or "").strip()
     if raw:
-        return raw
+        return _PARITY_ACTION_ALIASES.get(raw, raw)
     if item.get("intentional"):
         return PARITY_INTENTIONAL_ACTION
     return ""

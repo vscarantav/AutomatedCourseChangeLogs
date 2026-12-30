@@ -33,14 +33,19 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         ],
         extra_pt: [
             'Add to English',
-            'Remove from PT',
+            'Remove from Portuguese',
             INTENTIONAL_ACTION
         ],
         drift: [
             INTENTIONAL_ACTION,
-            'Fix PT to match EN',
-            'Fix EN to match PT'
+            'Fix Portuguese to match English',
+            'Fix English to match Portuguese'
         ]
+    };
+    const LEGACY_ACTION_ALIASES = {
+        'Remove from PT': 'Remove from Portuguese',
+        'Fix PT to match EN': 'Fix Portuguese to match English',
+        'Fix EN to match PT': 'Fix English to match Portuguese'
     };
     const SOURCE_SECTION_LABELS = {
         missing_pt: 'Missing in Portuguese',
@@ -133,7 +138,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     function normalizeAction(entry) {
         if (!entry || typeof entry !== 'object') return '';
         const raw = String(entry.action || '').trim();
-        if (raw) return raw;
+        if (raw) return LEGACY_ACTION_ALIASES[raw] || raw;
         if (entry.intentional) return INTENTIONAL_ACTION;
         return '';
     }
