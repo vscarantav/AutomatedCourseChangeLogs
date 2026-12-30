@@ -811,7 +811,8 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         const allRows = [headers].concat(rows);
         allRows.forEach(r => {
             r.forEach((cell, cIdx) => {
-                const len = Math.min(58, String(cell == null ? '' : cell).split('\n')[0].length + 3);
+                const cellText = (cell && typeof cell === 'object') ? (cell.text || cell.url || '') : cell;
+                const len = Math.min(58, String(cellText == null ? '' : cellText).split('\n')[0].length + 3);
                 if (len > (colWidths[cIdx] || 12)) colWidths[cIdx] = len;
             });
         });
@@ -825,10 +826,15 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             const rowNum = rIdx + 1;
             const cellsXml = row.map((val, cIdx) => {
                 const ref = colIndexToLetter(cIdx) + rowNum;
-                const rawStr = String(val == null ? '' : val);
-                const urlVal = rIdx > 0 ? safeHttpUrl(rawStr) : '';
+                const isLinkObj = Boolean(val && typeof val === 'object');
+                const rawStr = isLinkObj
+                    ? String(val.text || val.url || '')
+                    : String(val == null ? '' : val);
+                const urlVal = rIdx > 0
+                    ? safeHttpUrl(isLinkObj ? val.url : rawStr)
+                    : '';
                 let styleId = rIdx === 0 ? 1 : 0;
-                if (urlVal) {
+                if (urlVal && rawStr) {
                     styleId = 2;
                     const rId = `rId${hyperlinks.length + 1}`;
                     hyperlinks.push({ ref: ref, rId: rId, url: urlVal });
@@ -1053,24 +1059,27 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         const parts = partitionCourseItems(cdata);
 
         const actionHeaders = [
-            'Source Section', 'Action', 'Category', 'English Title', 'Portuguese Title',
-            'EN URL', 'PT URL', 'Location', 'English (Canon)',
-            'Portuguese (Translated)', 'Discrepancy Type', 'Description'
+            'Action', 'Description', 'Discrepancy Type',
+            'English Title', 'Portuguese Title',
+            'English (Canon)', 'Portuguese (Translated)'
         ];
-        const actionMapper = d => [
-            SOURCE_SECTION_LABELS[d.source_section] || 'Different Content',
-            d.action || getAction(d.id) || '',
-            categoryLabel(d.category),
-            d.en_title || '',
-            d.pt_title || '',
-            d.en_url || '',
-            d.pt_url || '',
-            d.location || '',
-            d.english || '',
-            d.portuguese || '',
-            d.discrepancy_type || (d.source_section === 'missing_pt' ? 'Missing in PT' : (d.source_section === 'extra_pt' ? 'Extra in PT' : 'Different Content')),
-            d.description || d.detail || ''
-        ];
+        const actionMapper = d => {
+            const descBase = d.description || d.detail || '';
+            const fullDesc = d.location ? `${d.location} — ${descBase}` : descBase;
+            const dtype = d.discrepancy_type
+                || (d.source_section === 'missing_pt'
+                    ? 'Missing in Portuguese'
+                    : (d.source_section === 'extra_pt' ? 'Extra in Portuguese' : 'Different Content'));
+            return [
+                d.action || getAction(d.id) || '',
+                fullDesc,
+                dtype,
+                { text: d.en_title || '', url: d.en_url || '' },
+                { text: d.pt_title || '', url: d.pt_url || '' },
+                d.english || '',
+                d.portuguese || ''
+            ];
+        };
 
         const sheets = [
             {
