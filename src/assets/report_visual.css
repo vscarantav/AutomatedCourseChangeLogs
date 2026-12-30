@@ -1443,15 +1443,21 @@ code {
     white-space: nowrap;
 }
 
-.parity-section-intentional>.parity-section-header {
-    border-left-color: #475569;
-    background: #f1f5f9;
+.parity-section-actions>.parity-section-header {
+    border-left-color: #0284c7;
+    background: #f0f9ff;
 }
 
+.parity-section-actions .parity-section-count.is-pulsing,
 .parity-section-intentional .parity-section-count.is-pulsing {
     background: var(--audit-teal-soft);
     border-color: var(--audit-teal);
     color: var(--audit-teal-deep);
+}
+
+.parity-section-intentional>.parity-section-header {
+    border-left-color: #475569;
+    background: #f1f5f9;
 }
 
 .parity-status-intentional {
@@ -1459,10 +1465,70 @@ code {
     color: #334155;
 }
 
+.parity-action-cell,
 .parity-intentional-cell {
-    text-align: center;
+    text-align: left;
     vertical-align: middle !important;
     white-space: nowrap;
+}
+
+.parity-action-select {
+    min-width: 195px;
+    max-width: 240px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: var(--audit-navy);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.parity-action-select:hover {
+    border-color: #0284c7;
+}
+
+.parity-action-select:focus {
+    outline: none;
+    border-color: #0284c7;
+    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.parity-item-detail-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.parity-item-detail-main {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.parity-action-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--audit-border);
+    background: #f8fafc;
+    color: var(--audit-navy);
+    font-size: 0.82rem;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.parity-action-label {
+    color: var(--audit-muted);
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
 }
 
 .parity-intentional-cb {

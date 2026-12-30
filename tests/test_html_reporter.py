@@ -815,22 +815,30 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertNotIn("class='parity-disc-id'", parity_tab)
         self.assertNotIn("<th>ID</th>", parity_tab)
 
-        # Intentional Differences section exists and contains COMM150-003 (count=1),
+        # Intentional Differences section exists and contains COMM150-003 (count=1) with Action dropdown selected,
         # while Different Content contains only COMM150-002 (count=1), so total open gaps = 2 (1 missing + 1 open drift)
+        self.assertIn('class="parity-section-group parity-section-actions"', parity_tab)
         self.assertIn('class="parity-section-group parity-section-intentional"', parity_tab)
         int_sec = parity_tab.split('class="parity-section-group parity-section-intentional"', 1)[1].split("</details>", 1)[0]
         self.assertIn('<span class="parity-section-count">1</span>', int_sec)
         self.assertIn("COMM150-003", int_sec)
-        self.assertIn("checked", int_sec)
+        self.assertIn("<th>Action</th>", int_sec)
+        self.assertIn("<option value='Intentional difference, keep as is' selected>", int_sec)
 
         diff_sec = parity_tab.split('class="parity-section-group parity-section-diff"', 1)[1].split("parity-section-no-tid", 1)[0]
         self.assertIn('<span class="parity-section-count">1</span>', diff_sec)
         self.assertIn("COMM150-002", diff_sec)
         self.assertNotIn("COMM150-003", diff_sec)
+        self.assertIn("<th>Action</th>", diff_sec)
+        self.assertNotIn("<th>Intentional</th>", diff_sec)
 
-        # Missing in Portuguese has NO intentional checkbox
+        # Missing in Portuguese has Action dropdown with Missing-in-PT options (and no legacy checkbox)
         missing_sec = parity_tab.split('class="parity-section-group parity-section-missing"', 1)[1].split("parity-section-extra", 1)[0]
         self.assertNotIn("parity-intentional-cb", missing_sec)
+        self.assertIn("parity-action-select", missing_sec)
+        self.assertIn("Add to Portuguese", missing_sec)
+        self.assertIn("Remove from English", missing_sec)
+        self.assertIn("Intentional difference, keep as is", missing_sec)
 
         # Course header badge shows 2 active gaps (excluding intentional item) and has Export Excel button
         self.assertIn('data-parity-gaps="2"', parity_tab)
@@ -875,6 +883,229 @@ class HtmlReporterTests(unittest.TestCase):
                 p_content = fh.read()
             self.assertIn('url=parity_report_2026-12-28.html', p_content)
             self.assertIn('window.location.replace("parity_report_2026-12-28.html")', p_content)
+
+    def test_parity_report_prioritizes_missing_and_extra_over_without_translation_id(self):
+        parity = {
+            "en_code": "COMM150",
+            "pt_code": "COMM150-PT",
+            "matching_mode": "mixed",
+            "ai_qa_enabled": True,
+            "stats": {"actionable_findings": 3, "high_findings": 1, "medium_findings": 2},
+            "highlights": [
+                {
+                    "severity": "medium",
+                    "category": "assignments",
+                    "translation_id": "",
+                    "en_title": "",
+                    "pt_title": "S07x Avaliação Extra",
+                    "message": "PT assignment has no EN counterpart.",
+                },
+            ],
+            "page_rows": [
+                {
+                    "category": "discussion",
+                    "translation_id": "COMM150-AN-001",
+                    "en_title": "Use Your Program Plan to Register For Your Next Class",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "discrepancies": [],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "",
+                    "en_title": "",
+                    "pt_title": "Leitor imersivo",
+                    "status": "extra_pt",
+                    "detail": "No EN counterpart",
+                    "discrepancies": [],
+                },
+            ],
+            "items_without_translation_id": [
+                {"category": "discussion", "language": "EN", "title": "Use Your Program Plan to Register For Your Next Class", "url": ""},
+                {"category": "page", "language": "PT", "title": "Leitor imersivo", "url": ""},
+                {"category": "assignment", "language": "PT", "title": "S07x Avaliação Extra", "url": ""},
+                {"category": "rubric", "language": "PT", "title": "Rubrica Sem ID", "url": ""},
+            ],
+        }
+        report = generate_standalone_parity_html_report("2026-12-28", parity)
+
+        def section_count(section_cls):
+            part = report.split(f'class="parity-section-group {section_cls}"', 1)[1]
+            summary = part.split("</summary>", 1)[0]
+            return summary.split('<span class="parity-section-count">', 1)[1].split("</span>", 1)[0]
+
+        # 1 missing + 2 extra (page + highlight assignment) + 1 remaining no_tid rubric = 4 gaps
+        self.assertEqual(section_count("parity-section-missing"), "1")
+        self.assertEqual(section_count("parity-section-extra"), "2")
+        self.assertEqual(section_count("parity-section-no-tid"), "1")
+        self.assertIn('data-parity-gaps="4"', report)
+
+        no_tid_section = report.split('class="parity-section-group parity-section-no-tid"', 1)[1].split("</details>", 1)[0]
+        self.assertIn("Rubrica Sem ID", no_tid_section)
+        self.assertNotIn("Leitor imersivo", no_tid_section)
+        self.assertNotIn("S07x Avaliação Extra", no_tid_section)
+        self.assertNotIn("Use Your Program Plan to Register For Your Next Class", no_tid_section)
+        # Without Translation ID must NOT have Action dropdown options
+        self.assertNotIn("parity-action-select", no_tid_section)
+
+    def test_parity_action_dropdown_options_routing_and_excel_actions_tab(self):
+        course = make_course(None, "COMM150", has_changes=False)
+        course["en_pt_parity"] = {
+            "en_code": "COMM150",
+            "pt_code": "COMM150-PT",
+            "matching_mode": "mixed",
+            "stats": {"actionable_findings": 7, "high_findings": 3},
+            "highlights": [],
+            "page_rows": [
+                {
+                    "id": "COMM150-001",
+                    "category": "page",
+                    "en_title": "Open Missing EN Page",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "discrepancies": [],
+                },
+                {
+                    "id": "COMM150-002",
+                    "category": "page",
+                    "en_title": "Actioned Missing EN Page",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "action": "Add to Portuguese",
+                    "discrepancies": [],
+                },
+                {
+                    "id": "COMM150-003",
+                    "category": "quiz",
+                    "en_title": "Intentional Missing EN Quiz",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "action": "Intentional difference, keep as is",
+                    "discrepancies": [],
+                },
+                {
+                    "id": "COMM150-004",
+                    "category": "page",
+                    "en_title": "",
+                    "pt_title": "Open Extra PT Page",
+                    "status": "extra_pt",
+                    "detail": "Extra in PT",
+                    "discrepancies": [],
+                },
+                {
+                    "id": "COMM150-005",
+                    "category": "page",
+                    "en_title": "",
+                    "pt_title": "Actioned Extra PT Page",
+                    "status": "extra_pt",
+                    "detail": "Extra in PT",
+                    "action": "Remove from PT",
+                    "discrepancies": [],
+                },
+                {
+                    "id": "COMM150-006",
+                    "category": "page",
+                    "en_title": "",
+                    "pt_title": "Intentional Extra PT Page",
+                    "status": "extra_pt",
+                    "detail": "Extra in PT",
+                    "action": "Intentional difference, keep as is",
+                    "discrepancies": [],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "COMM150-PG-010",
+                    "en_title": "Overview",
+                    "pt_title": "Visão Geral",
+                    "status": "drift",
+                    "detail": "2 discrepancies",
+                    "discrepancies": [
+                        {
+                            "id": "COMM150-007",
+                            "location": "Body",
+                            "english": "Open text",
+                            "portuguese": "Texto aberto",
+                            "discrepancy_type": "Different Content",
+                            "description": "Differs.",
+                            "action": "",
+                        },
+                        {
+                            "id": "COMM150-008",
+                            "location": "Footer",
+                            "english": "Update me",
+                            "portuguese": "Atualize",
+                            "discrepancy_type": "Different Content",
+                            "description": "Fix EN.",
+                            "action": "Fix EN to match PT",
+                        },
+                    ],
+                },
+            ],
+            "items_without_translation_id": [
+                {"id": "COMM150-009", "category": "rubric", "language": "PT", "title": "Rubrica Sem ID", "url": ""},
+            ],
+        }
+
+        report = generate_parity_html_report("2026-12-28", [course])
+        parity_tab = report.split('id="parity-tab"', 1)[1]
+
+        def section_html(cls_name, next_cls):
+            return parity_tab.split(f'class="parity-section-group {cls_name}"', 1)[1].split(next_cls, 1)[0]
+
+        missing_sec = section_html("parity-section-missing", "parity-section-extra")
+        extra_sec = section_html("parity-section-extra", "parity-section-diff")
+        diff_sec = section_html("parity-section-diff", "parity-section-no-tid")
+        no_tid_sec = section_html("parity-section-no-tid", "parity-section-actions")
+        actions_sec = section_html("parity-section-actions", "parity-section-intentional")
+        int_sec = section_html("parity-section-intentional", "</details>")
+
+        # Open counts: 1 missing, 1 extra, 1 diff, 1 no_tid; routed: 3 Actions, 2 Intentional
+        self.assertIn('<span class="parity-section-count">1</span>', missing_sec)
+        self.assertIn("Open Missing EN Page", missing_sec)
+        self.assertIn("Add to Portuguese", missing_sec)
+        self.assertIn("Remove from English", missing_sec)
+        self.assertIn("Intentional difference, keep as is", missing_sec)
+
+        self.assertIn('<span class="parity-section-count">1</span>', extra_sec)
+        self.assertIn("Open Extra PT Page", extra_sec)
+        self.assertIn("Add to English", extra_sec)
+        self.assertIn("Remove from PT", extra_sec)
+        self.assertIn("Intentional difference, keep as is", extra_sec)
+
+        self.assertIn('<span class="parity-section-count">1</span>', diff_sec)
+        self.assertIn("COMM150-007", diff_sec)
+        self.assertIn("Intentional difference, keep as is", diff_sec)
+        self.assertIn("Fix PT to match EN", diff_sec)
+        self.assertIn("Fix EN to match PT", diff_sec)
+
+        # Without Translation ID has no Action dropdown
+        self.assertIn('<span class="parity-section-count">1</span>', no_tid_sec)
+        self.assertNotIn("parity-action-select", no_tid_sec)
+
+        # Actions section receives all 3 non-intentional selections
+        self.assertIn('<span class="parity-section-count">3</span>', actions_sec)
+        self.assertIn("Actioned Missing EN Page", actions_sec)
+        self.assertIn("Actioned Extra PT Page", actions_sec)
+        self.assertIn("COMM150-008", actions_sec)
+        self.assertIn("<option value='Add to Portuguese' selected>", actions_sec)
+        self.assertIn("<option value='Remove from PT' selected>", actions_sec)
+        self.assertIn("<option value='Fix EN to match PT' selected>", actions_sec)
+
+        # Intentional Differences receives intentional items from Missing in PT & Extra in PT too
+        self.assertIn('<span class="parity-section-count">2</span>', int_sec)
+        self.assertIn("Intentional Missing EN Quiz", int_sec)
+        self.assertIn("Intentional Extra PT Page", int_sec)
+
+        # Total gaps = 1 missing + 1 extra + 1 diff + 1 no_tid + 3 actions = 7 (2 intentional excluded)
+        self.assertIn('data-parity-gaps="7"', parity_tab)
+
+        # Excel exporter includes Actions tab
+        self.assertIn("name: 'Actions'", report)
+        self.assertIn("window.setParityAction = setParityAction;", report)
 
 
 if __name__ == "__main__":

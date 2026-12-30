@@ -235,6 +235,102 @@ class ParityTrackerTests(unittest.TestCase):
             compare_snapshots("C101", en, "C101-PT", pt, use_ai=True, ai_auditor=fake_auditor, parity_state=state, report_date="2027-01-04")
             self.assertEqual(len(calls), 2)
 
+    def test_assign_parity_ids_excludes_missing_and_extra_items_from_no_tid(self):
+        state = default_parity_state()
+        parity = {
+            "en_code": "COMM150",
+            "pt_code": "COMM150-PT",
+            "matching_mode": "mixed",
+            "highlights": [],
+            "page_rows": [
+                {
+                    "category": "page",
+                    "translation_id": "",
+                    "en_title": "EN Only Page",
+                    "pt_title": "",
+                    "status": "missing_pt",
+                    "detail": "Missing in PT",
+                    "discrepancies": [],
+                },
+                {
+                    "category": "page",
+                    "translation_id": "",
+                    "en_title": "",
+                    "pt_title": "Leitor imersivo",
+                    "status": "extra_pt",
+                    "detail": "No EN counterpart",
+                    "discrepancies": [],
+                },
+            ],
+            "items_without_translation_id": [
+                {"category": "page", "language": "EN", "title": "EN Only Page", "file_id": "en-only"},
+                {"category": "page", "language": "PT", "title": "Leitor imersivo", "file_id": "immersive-reader"},
+                {"category": "rubric", "language": "PT", "title": "Rubrica Sem ID", "file_id": "r1"},
+            ],
+        }
+        assign_parity_ids(parity, state, report_date="2026-12-28")
+        self.assertEqual(
+            [it["title"] for it in parity["items_without_translation_id"]],
+            ["Rubrica Sem ID"],
+        )
+        # Only 3 Discrepancy IDs allocated (1 missing_pt + 1 extra_pt + 1 rubric no_tid)
+        self.assertEqual(len(state["entries"]), 3)
+
+    def test_apply_parity_tracking_preserves_actions_and_counts_only_intentional_as_fixed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w1 = _sample_course(
+                "COMM150",
+                discrepancies=[
+                    {
+                        "location": "Body",
+                        "english": "Text A",
+                        "portuguese": "Texto B",
+                        "discrepancy_type": "Different Content",
+                        "description": "Needs PT fix.",
+                    }
+                ],
+                missing_pt=True,
+            )
+            apply_parity_tracking(tmp, [w1], "2026-12-14")
+            missing_id = w1["en_pt_parity"]["page_rows"][0]["id"]
+            drift_id = w1["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["id"]
+
+            # Mark missing_id as Intentional (moves to Intentional Differences -> fixed),
+            # and drift_id as "Fix PT to match EN" (moves to Actions -> still open!)
+            state = load_parity_state(tmp)
+            state["actions"][missing_id] = {
+                "id": missing_id,
+                "action": "Intentional difference, keep as is",
+                "intentional": True,
+            }
+            state["actions"][drift_id] = {
+                "id": drift_id,
+                "action": "Fix PT to match EN",
+                "intentional": False,
+            }
+
+            w2 = _sample_course(
+                "COMM150",
+                discrepancies=[
+                    {
+                        "location": "Body",
+                        "english": "Text A",
+                        "portuguese": "Texto B",
+                        "discrepancy_type": "Different Content",
+                        "description": "Needs PT fix.",
+                    }
+                ],
+                missing_pt=True,
+            )
+            res = apply_parity_tracking(tmp, [w2], "2026-12-21", state=state)
+            self.assertEqual(w2["en_pt_parity"]["page_rows"][0]["action"], "Intentional difference, keep as is")
+            self.assertTrue(w2["en_pt_parity"]["page_rows"][0]["intentional"])
+            self.assertEqual(w2["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["action"], "Fix PT to match EN")
+            self.assertFalse(w2["en_pt_parity"]["page_rows"][1]["discrepancies"][0]["intentional"])
+            # Only missing_id counted as fixed (intentional); drift_id with non-intentional Action stays open
+            self.assertEqual(res["fixed_summary"]["fixed_count"], 1)
+            self.assertEqual(res["fixed_summary"]["fixed_items"][0]["id"], missing_id)
+
 
 if __name__ == "__main__":
     unittest.main()

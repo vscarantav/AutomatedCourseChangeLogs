@@ -22,9 +22,33 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     const PARITY_REPORT_DATE = __PARITY_REPORT_DATE__;
     const PARITY_API_URL = __PARITY_API_URL__;
     const PARITY_API_TOKEN = __PARITY_API_TOKEN__;
-    const LOCAL_STORAGE_KEY = 'acc_parity_intentional_v1';
+    const LOCAL_STORAGE_KEY = 'acc_parity_actions_v2';
+    const LEGACY_STORAGE_KEY = 'acc_parity_intentional_v1';
+    const INTENTIONAL_ACTION = 'Intentional difference, keep as is';
+    const ACTION_OPTIONS = {
+        missing_pt: [
+            'Add to Portuguese',
+            'Remove from English',
+            INTENTIONAL_ACTION
+        ],
+        extra_pt: [
+            'Add to English',
+            'Remove from PT',
+            INTENTIONAL_ACTION
+        ],
+        drift: [
+            INTENTIONAL_ACTION,
+            'Fix PT to match EN',
+            'Fix EN to match PT'
+        ]
+    };
+    const SOURCE_SECTION_LABELS = {
+        missing_pt: 'Missing in Portuguese',
+        extra_pt: 'Extra in Portuguese',
+        drift: 'Different Content'
+    };
 
-    const intentionalMap = {};
+    const actionMap = {};
     const initialIntentionalIds = new Set();
     let toastTimer = null;
 
@@ -106,58 +130,166 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2400);
     }
 
-    function loadLocalIntentional() {
-        try {
-            const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-            if (!raw) return {};
-            const parsed = JSON.parse(raw);
-            return (parsed && typeof parsed === 'object') ? parsed : {};
-        } catch (_) {
-            return {};
-        }
+    function normalizeAction(entry) {
+        if (!entry || typeof entry !== 'object') return '';
+        const raw = String(entry.action || '').trim();
+        if (raw) return raw;
+        if (entry.intentional) return INTENTIONAL_ACTION;
+        return '';
     }
 
-    function saveLocalIntentional() {
+    function loadLocalActions() {
+        const merged = {};
         try {
-            window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(intentionalMap));
+            const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+            if (legacyRaw) {
+                const legacy = JSON.parse(legacyRaw);
+                if (legacy && typeof legacy === 'object') {
+                    Object.keys(legacy).forEach(id => {
+                        const act = normalizeAction(legacy[id]);
+                        if (act) {
+                            merged[id] = Object.assign({ id: id }, legacy[id], {
+                                action: act,
+                                intentional: act === INTENTIONAL_ACTION
+                            });
+                        }
+                    });
+                }
+            }
+        } catch (_) {
+            // Ignore legacy parse errors
+        }
+        try {
+            const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    Object.keys(parsed).forEach(id => {
+                        const act = normalizeAction(parsed[id]);
+                        if (act) {
+                            merged[id] = Object.assign({ id: id }, parsed[id], {
+                                action: act,
+                                intentional: act === INTENTIONAL_ACTION
+                            });
+                        } else {
+                            delete merged[id];
+                        }
+                    });
+                }
+            }
+        } catch (_) {
+            // Ignore storage errors
+        }
+        return merged;
+    }
+
+    function saveLocalActions() {
+        try {
+            window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(actionMap));
         } catch (_) {
             // Ignore storage quota or private-browsing errors
         }
     }
 
-    function seedInitialIntentionalState() {
-        // 1. Seed from server-rendered PARITY_DATA
+    function allCourseActionableItems(cdata) {
+        if (!cdata) return [];
+        const out = [];
+        (cdata.missing_items || []).forEach(item => {
+            out.push(Object.assign({ source_section: 'missing_pt' }, item));
+        });
+        (cdata.extra_items || []).forEach(item => {
+            out.push(Object.assign({ source_section: 'extra_pt' }, item));
+        });
+        (cdata.diff_items || []).forEach(item => {
+            out.push(Object.assign({ source_section: 'drift' }, item));
+        });
+        return out;
+    }
+
+    function seedInitialActionState() {
+        // 1. Seed from server-rendered PARITY_DATA across Missing, Extra, and Different Content
         Object.keys(PARITY_DATA || {}).forEach(code => {
             const cdata = PARITY_DATA[code];
-            (cdata.diff_items || []).forEach(item => {
-                if (item.intentional) {
-                    intentionalMap[item.id] = {
+            allCourseActionableItems(cdata).forEach(item => {
+                const act = normalizeAction(item);
+                if (act) {
+                    actionMap[item.id] = {
                         id: item.id,
                         course: code,
+                        source_section: item.source_section || 'drift',
                         page_title: item.en_title || item.pt_title || 'Canvas Item',
                         location: item.location || '',
                         discrepancy_type: item.discrepancy_type || 'Different Content',
                         description: item.description || item.detail || '',
-                        intentional: true
+                        action: act,
+                        intentional: act === INTENTIONAL_ACTION
                     };
-                    initialIntentionalIds.add(item.id);
+                    if (act === INTENTIONAL_ACTION) {
+                        initialIntentionalIds.add(item.id);
+                    }
                 }
             });
         });
 
-        // 2. When no remote backend is configured yet, also restore localStorage toggles
+        // 2. When no remote backend is configured yet, also restore localStorage selections
         if (!PARITY_API_URL) {
-            const local = loadLocalIntentional();
+            const local = loadLocalActions();
             Object.keys(local).forEach(id => {
-                if (local[id] && local[id].intentional) {
-                    intentionalMap[id] = local[id];
+                if (local[id] && local[id].action) {
+                    actionMap[id] = local[id];
                 }
             });
         }
     }
 
+    function getAction(discId) {
+        return (discId && actionMap[discId] && actionMap[discId].action) ? actionMap[discId].action : '';
+    }
+
     function isIntentional(discId) {
-        return Boolean(discId && intentionalMap[discId] && intentionalMap[discId].intentional);
+        return getAction(discId) === INTENTIONAL_ACTION;
+    }
+
+    function buildActionSelectHtml(courseCode, discId, sourceSection, selectedAction) {
+        const opts = ACTION_OPTIONS[sourceSection] || [];
+        if (!opts.length) return '';
+        const selected = String(selectedAction || '').trim();
+        const optsHtml = [`<option value=""${selected ? '' : ' selected'}>Select action\u2026</option>`]
+            .concat(opts.map(opt =>
+                `<option value="${escHtml(opt)}"${selected === opt ? ' selected' : ''}>${escHtml(opt)}</option>`
+            )).join('');
+        return `<select class="parity-action-select" aria-label="Select action" onchange="window.setParityAction(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(discId))}, this.value)">${optsHtml}</select>`;
+    }
+
+    function buildMissingOrExtraSectionHtml(courseCode, items, sectionKind) {
+        const isMissing = sectionKind === 'missing_pt';
+        if (!items.length) {
+            return isMissing
+                ? '<p class="parity-section-empty">No canonical English items are missing in Portuguese.</p>'
+                : '<p class="parity-section-empty">No unmatched Portuguese-only items found.</p>';
+        }
+        return items.map(item => {
+            const catBadge = `<span class="parity-cat-chip">${escHtml(categoryLabel(item.category))}</span>`;
+            const title = isMissing ? (item.en_title || '\u2014') : (item.pt_title || '\u2014');
+            const pill = isMissing
+                ? '<span class="parity-status-pill parity-status-missing_pt">Missing in PT</span>'
+                : '<span class="parity-status-pill parity-status-extra_pt">Extra in PT</span>';
+            const locHtml = isMissing
+                ? locationCellHtml(item.en_title, '', item.en_url, '')
+                : locationCellHtml('', item.pt_title, '', item.pt_url);
+            const detailTxt = escHtml(item.detail || (isMissing ? 'EN item is missing in PT.' : 'PT item has no EN counterpart.'));
+            const colorStyle = isMissing ? 'color: var(--audit-red); font-size: 0.88rem;' : 'color: var(--audit-navy-2); font-size: 0.88rem;';
+            const selectHtml = buildActionSelectHtml(courseCode, item.id, sectionKind, getAction(item.id));
+            const pageKey = item.id || title;
+            return `<details class="parity-page-qa-item">`
+                + `<summary data-page-key="${escHtml(pageKey)}" data-disc-id="${escHtml(item.id)}">`
+                + `<span class="parity-page-qa-title">${catBadge}<strong>${escHtml(title)}</strong></span>${pill}</summary>`
+                + `<div class="parity-page-qa-body">`
+                + `<div class="parity-item-detail-row" data-disc-id="${escHtml(item.id)}" style="${colorStyle}">`
+                + `<div class="parity-item-detail-main">${locHtml}<div style="margin-top: 4px;">${detailTxt}</div></div>`
+                + `<div class="parity-action-inline"><span class="parity-action-label">Action</span>${selectHtml}</div>`
+                + `</div></div></details>`;
+        }).join('');
     }
 
     function buildDiffSectionHtml(courseCode, openDiffItems) {
@@ -196,22 +328,26 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
                     const subLoc = escHtml(d.location || '');
                     const desc = escHtml(d.description || '');
                     const descCell = subLoc ? `<div class="parity-row-element">${subLoc}</div><div>${desc}</div>` : desc;
+                    const selectHtml = buildActionSelectHtml(courseCode, d.id, 'drift', getAction(d.id));
                     return `<tr data-disc-id="${escHtml(d.id)}">`
                         + locTd
                         + `<td class="parity-snippet">${escHtml(d.english || '[N/A]')}</td>`
                         + `<td class="parity-snippet">${escHtml(d.portuguese || '[N/A]')}</td>`
                         + `<td>${discrepancyBadgeHtml(d.discrepancy_type)}</td>`
                         + `<td>${descCell}</td>`
-                        + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" aria-label="Mark discrepancy as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
+                        + `<td class="parity-action-cell">${selectHtml}</td>`
                         + `</tr>`;
                 }).join('');
-                bodyHtml = `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+                bodyHtml = `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Action</th></tr></thead><tbody>${trs}</tbody></table></div>`;
             } else {
                 const d = grp.rows[0];
                 pillHtml = `<span class="parity-status-pill parity-status-drift">Different Content</span>`;
                 const locHtml = locationCellHtml(d.en_title, d.pt_title, d.en_url, d.pt_url);
-                bodyHtml = `<div data-disc-id="${escHtml(d.id)}" style="font-size: 0.88rem;">${locHtml}<div style="margin-top: 6px;">${escHtml(d.description || d.detail || 'Content differs between EN and PT.')}</div>`
-                    + `<label class="parity-intentional-inline"><input type="checkbox" class="parity-intentional-cb" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"> Mark as intentional difference</label></div>`;
+                const selectHtml = buildActionSelectHtml(courseCode, d.id, 'drift', getAction(d.id));
+                bodyHtml = `<div class="parity-item-detail-row" data-disc-id="${escHtml(d.id)}" style="font-size: 0.88rem;">`
+                    + `<div class="parity-item-detail-main">${locHtml}<div style="margin-top: 6px;">${escHtml(d.description || d.detail || 'Content differs between EN and PT.')}</div></div>`
+                    + `<div class="parity-action-inline"><span class="parity-action-label">Action</span>${selectHtml}</div>`
+                    + `</div>`;
             }
 
             return `<details class="parity-page-qa-item">`
@@ -221,88 +357,162 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         }).join('');
     }
 
-    function buildIntentionalSectionHtml(courseCode, intentionalItems) {
-        if (!intentionalItems.length) {
-            return '<p class="parity-section-empty">No differences have been marked as intentional.</p>';
+    function buildActionedSectionHtml(courseCode, items, emptyMsg) {
+        if (!items.length) {
+            return `<p class="parity-section-empty">${escHtml(emptyMsg)}</p>`;
         }
-        const trs = intentionalItems.map(d => {
+        const trs = items.map(d => {
+            const src = d.source_section || 'drift';
+            const catBadge = `<span class="parity-cat-chip">${escHtml(categoryLabel(d.category))}</span>`;
             const locHtml = locationCellHtml(d.en_title, d.pt_title, d.en_url, d.pt_url);
             const subLoc = escHtml(d.location || '');
             const desc = escHtml(d.description || d.detail || '');
             const descCell = subLoc ? `<div class="parity-row-element">${subLoc}</div><div>${desc}</div>` : desc;
+            let badgeHtml = discrepancyBadgeHtml(d.discrepancy_type);
+            if (src === 'missing_pt') {
+                badgeHtml = '<span class="parity-status-pill parity-status-missing_pt">Missing in PT</span>';
+            } else if (src === 'extra_pt') {
+                badgeHtml = '<span class="parity-status-pill parity-status-extra_pt">Extra in PT</span>';
+            }
+            const selectHtml = buildActionSelectHtml(courseCode, d.id, src, getAction(d.id));
             return `<tr data-disc-id="${escHtml(d.id)}">`
-                + `<td class="parity-location-merged">${locHtml}</td>`
+                + `<td class="parity-location-merged"><div style="margin-bottom: 4px;">${catBadge}</div>${locHtml}</td>`
                 + `<td class="parity-snippet">${escHtml(d.english || '[N/A]')}</td>`
                 + `<td class="parity-snippet">${escHtml(d.portuguese || '[N/A]')}</td>`
-                + `<td>${discrepancyBadgeHtml(d.discrepancy_type)}</td>`
+                + `<td>${badgeHtml}</td>`
                 + `<td>${descCell}</td>`
-                + `<td class="parity-intentional-cell"><input type="checkbox" class="parity-intentional-cb" checked aria-label="Unmark discrepancy as intentional difference" onchange="window.toggleParityIntentional(${escHtml(JSON.stringify(courseCode))}, ${escHtml(JSON.stringify(d.id))}, this.checked)"></td>`
+                + `<td class="parity-action-cell">${selectHtml}</td>`
                 + `</tr>`;
         }).join('');
-        return `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Intentional</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+        return `<div class="parity-table-wrap"><table class="parity-table"><thead><tr><th>Location</th><th>English (Canon)</th><th>Portuguese (Translated)</th><th>Discrepancy Type</th><th>Description</th><th>Action</th></tr></thead><tbody>${trs}</tbody></table></div>`;
     }
 
-    function rerenderCourseCard(courseCode, pulseIntentional) {
-        const cdata = PARITY_DATA[courseCode];
-        if (!cdata) return;
-        const card = document.querySelector(`.parity-course-card[data-course-code="${CSS.escape(courseCode)}"]`);
-        if (!card) return;
-
+    function partitionCourseItems(cdata) {
+        const openMissing = [];
+        const openExtra = [];
         const openDiff = [];
-        const intentionalDiff = [];
-        (cdata.diff_items || []).forEach(item => {
-            if (isIntentional(item.id)) {
-                intentionalDiff.push(item);
+        const actionItems = [];
+        const intentionalItems = [];
+
+        (cdata.missing_items || []).forEach(raw => {
+            const item = Object.assign({ source_section: 'missing_pt' }, raw);
+            const act = getAction(item.id);
+            if (act === INTENTIONAL_ACTION) {
+                intentionalItems.push(Object.assign({}, item, { action: act }));
+            } else if (act) {
+                actionItems.push(Object.assign({}, item, { action: act }));
+            } else {
+                openMissing.push(item);
+            }
+        });
+
+        (cdata.extra_items || []).forEach(raw => {
+            const item = Object.assign({ source_section: 'extra_pt' }, raw);
+            const act = getAction(item.id);
+            if (act === INTENTIONAL_ACTION) {
+                intentionalItems.push(Object.assign({}, item, { action: act }));
+            } else if (act) {
+                actionItems.push(Object.assign({}, item, { action: act }));
+            } else {
+                openExtra.push(item);
+            }
+        });
+
+        (cdata.diff_items || []).forEach(raw => {
+            const item = Object.assign({ source_section: 'drift' }, raw);
+            const act = getAction(item.id);
+            if (act === INTENTIONAL_ACTION) {
+                intentionalItems.push(Object.assign({}, item, { action: act }));
+            } else if (act) {
+                actionItems.push(Object.assign({}, item, { action: act }));
             } else {
                 openDiff.push(item);
             }
         });
 
-        // Preserve open page accordions inside Different Content
-        const diffSection = card.querySelector('.parity-section-diff');
-        if (diffSection) {
-            const openKeys = new Set();
-            diffSection.querySelectorAll('details.parity-page-qa-item[open]').forEach(el => {
+        return { openMissing, openExtra, openDiff, actionItems, intentionalItems };
+    }
+
+    function updateAccordionSection(card, selector, count, htmlBuilder) {
+        const sec = card.querySelector(selector);
+        if (!sec) return;
+        const openKeys = new Set();
+        sec.querySelectorAll('details.parity-page-qa-item[open]').forEach(el => {
+            const s = el.querySelector('summary[data-page-key]');
+            const k = s && s.getAttribute('data-page-key');
+            if (k) openKeys.add(k);
+        });
+        const body = sec.querySelector('.parity-section-body');
+        if (body) {
+            body.innerHTML = htmlBuilder();
+            body.querySelectorAll('details.parity-page-qa-item').forEach(el => {
                 const s = el.querySelector('summary[data-page-key]');
                 const k = s && s.getAttribute('data-page-key');
-                if (k) openKeys.add(k);
+                if (k && openKeys.has(k)) {
+                    el.setAttribute('open', '');
+                }
             });
-            const body = diffSection.querySelector('.parity-section-body');
-            if (body) {
-                body.innerHTML = buildDiffSectionHtml(courseCode, openDiff);
-                body.querySelectorAll('details.parity-page-qa-item').forEach(el => {
-                    const s = el.querySelector('summary[data-page-key]');
-                    const k = s && s.getAttribute('data-page-key');
-                    if (k && openKeys.has(k)) {
-                        el.setAttribute('open', '');
-                    }
-                });
-            }
-            const cntEl = diffSection.querySelector('.parity-section-count');
-            if (cntEl) cntEl.textContent = String(openDiff.length);
         }
+        const cntEl = sec.querySelector('.parity-section-count');
+        if (cntEl) cntEl.textContent = String(count);
+    }
 
-        const intSection = card.querySelector('.parity-section-intentional');
-        if (intSection) {
-            const body = intSection.querySelector('.parity-section-body');
+    function rerenderCourseCard(courseCode, pulseTarget) {
+        const cdata = PARITY_DATA[courseCode];
+        if (!cdata) return;
+        const card = document.querySelector(`.parity-course-card[data-course-code="${CSS.escape(courseCode)}"]`);
+        if (!card) return;
+
+        const parts = partitionCourseItems(cdata);
+
+        updateAccordionSection(card, '.parity-section-missing', parts.openMissing.length, () =>
+            buildMissingOrExtraSectionHtml(courseCode, parts.openMissing, 'missing_pt')
+        );
+        updateAccordionSection(card, '.parity-section-extra', parts.openExtra.length, () =>
+            buildMissingOrExtraSectionHtml(courseCode, parts.openExtra, 'extra_pt')
+        );
+        updateAccordionSection(card, '.parity-section-diff', parts.openDiff.length, () =>
+            buildDiffSectionHtml(courseCode, parts.openDiff)
+        );
+
+        const actionsSection = card.querySelector('.parity-section-actions');
+        if (actionsSection) {
+            const body = actionsSection.querySelector('.parity-section-body');
             if (body) {
-                body.innerHTML = buildIntentionalSectionHtml(courseCode, intentionalDiff);
+                body.innerHTML = buildActionedSectionHtml(courseCode, parts.actionItems, 'No actions have been selected yet.');
             }
-            const cntEl = intSection.querySelector('.parity-section-count');
+            const cntEl = actionsSection.querySelector('.parity-section-count');
             if (cntEl) {
-                cntEl.textContent = String(intentionalDiff.length);
-                if (pulseIntentional) {
+                cntEl.textContent = String(parts.actionItems.length);
+                if (pulseTarget === 'actions') {
                     cntEl.classList.add('is-pulsing');
                     setTimeout(() => cntEl.classList.remove('is-pulsing'), 700);
                 }
             }
         }
 
-        // Recalculate course gap total (Missing + Extra + open Diff + No TID)
-        const totalGaps = (cdata.missing_items || []).length
-            + (cdata.extra_items || []).length
-            + openDiff.length
-            + (cdata.no_tid_items || []).length;
+        const intSection = card.querySelector('.parity-section-intentional');
+        if (intSection) {
+            const body = intSection.querySelector('.parity-section-body');
+            if (body) {
+                body.innerHTML = buildActionedSectionHtml(courseCode, parts.intentionalItems, 'No differences have been marked as intentional.');
+            }
+            const cntEl = intSection.querySelector('.parity-section-count');
+            if (cntEl) {
+                cntEl.textContent = String(parts.intentionalItems.length);
+                if (pulseTarget === 'intentional') {
+                    cntEl.classList.add('is-pulsing');
+                    setTimeout(() => cntEl.classList.remove('is-pulsing'), 700);
+                }
+            }
+        }
+
+        // Recalculate course gap total (open Missing + open Extra + open Diff + No TID + Actions)
+        const totalGaps = parts.openMissing.length
+            + parts.openExtra.length
+            + parts.openDiff.length
+            + (cdata.no_tid_items || []).length
+            + parts.actionItems.length;
         card.setAttribute('data-parity-gaps', String(totalGaps));
 
         const badge = card.querySelector('.course-header-meta .parity-badge');
@@ -348,7 +558,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         codes.forEach(code => {
             const cdata = (PARITY_DATA || {})[code];
             if (!cdata) return;
-            (cdata.diff_items || []).forEach(item => {
+            allCourseActionableItems(cdata).forEach(item => {
                 if (isIntentional(item.id) && !initialIntentionalIds.has(item.id) && !byId[item.id]) {
                     const loc = item.location ? `${item.location}: ` : '';
                     byId[item.id] = {
@@ -440,9 +650,12 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         backdrop.setAttribute('aria-hidden', 'true');
     }
 
-    function persistIntentionalRemote(payload) {
+    function persistActionRemote(payload) {
+        const destLabel = payload.action === INTENTIONAL_ACTION
+            ? 'Intentional Differences'
+            : (payload.action ? 'Actions' : (SOURCE_SECTION_LABELS[payload.source_section] || 'original section'));
         if (!PARITY_API_URL) {
-            showSyncToast(payload.intentional ? 'Moved to Intentional Differences (saved locally)' : 'Moved back to Different Content');
+            showSyncToast(payload.action ? `Moved to ${destLabel} (saved locally)` : `Moved back to ${destLabel}`);
             return;
         }
         const body = Object.assign({}, payload);
@@ -455,7 +668,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             .then(r => r.json())
             .then(res => {
                 if (res && res.ok) {
-                    showSyncToast(payload.intentional ? 'Saved to Intentional Differences' : 'Removed from Intentional Differences');
+                    showSyncToast(payload.action ? `Saved to ${destLabel}` : `Cleared action — moved back to ${destLabel}`);
                 } else {
                     showSyncToast('Saved locally (remote sync warning)');
                 }
@@ -465,35 +678,44 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             });
     }
 
-    function toggleParityIntentional(courseCode, discId, checked) {
+    function setParityAction(courseCode, discId, actionValue) {
         const cdata = PARITY_DATA[courseCode];
         if (!cdata) return;
-        const item = (cdata.diff_items || []).find(d => d.id === discId);
+        const item = allCourseActionableItems(cdata).find(d => d.id === discId);
         if (!item) return;
 
+        const cleanAction = String(actionValue || '').trim();
+        const isInt = cleanAction === INTENTIONAL_ACTION;
         const payload = {
             id: discId,
             course: courseCode,
+            source_section: item.source_section || 'drift',
             page_title: item.en_title || item.pt_title || 'Canvas Item',
             location: item.location || '',
             discrepancy_type: item.discrepancy_type || 'Different Content',
             description: item.description || item.detail || '',
-            intentional: Boolean(checked),
+            action: cleanAction,
+            intentional: isInt,
             marked_at: new Date().toISOString(),
             report_date: PARITY_REPORT_DATE
         };
 
-        if (checked) {
-            intentionalMap[discId] = payload;
+        if (cleanAction) {
+            actionMap[discId] = payload;
         } else {
-            delete intentionalMap[discId];
+            delete actionMap[discId];
         }
-        saveLocalIntentional();
-        rerenderCourseCard(courseCode, Boolean(checked));
-        persistIntentionalRemote(payload);
+        saveLocalActions();
+        const pulseTarget = isInt ? 'intentional' : (cleanAction ? 'actions' : '');
+        rerenderCourseCard(courseCode, pulseTarget);
+        persistActionRemote(payload);
     }
 
-    function syncRemoteIntentionalState() {
+    function toggleParityIntentional(courseCode, discId, checked) {
+        setParityAction(courseCode, discId, checked ? INTENTIONAL_ACTION : '');
+    }
+
+    function syncRemoteActionState() {
         if (!PARITY_API_URL) return;
         const sep = PARITY_API_URL.includes('?') ? '&' : '?';
         let url = `${PARITY_API_URL}${sep}action=list`;
@@ -504,15 +726,19 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             .then(res => {
                 if (!res || !res.ok || !res.items || typeof res.items !== 'object') return;
                 // Reconcile remote authoritative state
-                Object.keys(intentionalMap).forEach(k => delete intentionalMap[k]);
+                Object.keys(actionMap).forEach(k => delete actionMap[k]);
                 Object.keys(res.items).forEach(id => {
                     const entry = res.items[id];
-                    if (entry && entry.intentional !== false) {
-                        intentionalMap[id] = Object.assign({ id: id, intentional: true }, entry);
+                    const act = normalizeAction(entry);
+                    if (act) {
+                        actionMap[id] = Object.assign({ id: id }, entry, {
+                            action: act,
+                            intentional: act === INTENTIONAL_ACTION
+                        });
                     }
                 });
-                saveLocalIntentional();
-                Object.keys(PARITY_DATA || {}).forEach(code => rerenderCourseCard(code, false));
+                saveLocalActions();
+                Object.keys(PARITY_DATA || {}).forEach(code => rerenderCourseCard(code, ''));
             })
             .catch(() => {
                 // Keep embedded + local state silently if offline
@@ -812,15 +1038,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         const cdata = PARITY_DATA[courseCode];
         if (!cdata) return;
 
-        const openDiff = [];
-        const intentionalDiff = [];
-        (cdata.diff_items || []).forEach(item => {
-            if (isIntentional(item.id)) {
-                intentionalDiff.push(item);
-            } else {
-                openDiff.push(item);
-            }
-        });
+        const parts = partitionCourseItems(cdata);
 
         const diffHeaders = [
             'Category', 'English Title', 'Portuguese Title',
@@ -840,25 +1058,45 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             d.description || d.detail || ''
         ];
 
+        const actionHeaders = [
+            'Source Section', 'Action', 'Category', 'English Title', 'Portuguese Title',
+            'EN URL', 'PT URL', 'Location', 'English (Canon)',
+            'Portuguese (Translated)', 'Discrepancy Type', 'Description'
+        ];
+        const actionMapper = d => [
+            SOURCE_SECTION_LABELS[d.source_section] || 'Different Content',
+            d.action || getAction(d.id) || '',
+            categoryLabel(d.category),
+            d.en_title || '',
+            d.pt_title || '',
+            d.en_url || '',
+            d.pt_url || '',
+            d.location || '',
+            d.english || '',
+            d.portuguese || '',
+            d.discrepancy_type || (d.source_section === 'missing_pt' ? 'Missing in PT' : (d.source_section === 'extra_pt' ? 'Extra in PT' : 'Different Content')),
+            d.description || d.detail || ''
+        ];
+
         const sheets = [
             {
                 name: 'Missing in Portuguese',
                 headers: ['Category', 'English Title', 'EN URL', 'Detail'],
-                rows: (cdata.missing_items || []).map(r => [
+                rows: parts.openMissing.map(r => [
                     categoryLabel(r.category), r.en_title || '', r.en_url || '', r.detail || ''
                 ])
             },
             {
                 name: 'Extra in Portuguese',
                 headers: ['Category', 'Portuguese Title', 'PT URL', 'Detail'],
-                rows: (cdata.extra_items || []).map(r => [
+                rows: parts.openExtra.map(r => [
                     categoryLabel(r.category), r.pt_title || '', r.pt_url || '', r.detail || ''
                 ])
             },
             {
                 name: 'Different Content',
                 headers: diffHeaders,
-                rows: openDiff.map(diffMapper)
+                rows: parts.openDiff.map(diffMapper)
             },
             {
                 name: 'Without Translation ID',
@@ -868,9 +1106,14 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
                 ])
             },
             {
+                name: 'Actions',
+                headers: actionHeaders,
+                rows: parts.actionItems.map(actionMapper)
+            },
+            {
                 name: 'Intentional Differences',
-                headers: diffHeaders,
-                rows: intentionalDiff.map(diffMapper)
+                headers: actionHeaders,
+                rows: parts.intentionalItems.map(actionMapper)
             },
             {
                 name: 'Aligned',
@@ -897,6 +1140,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     }
 
     // Expose public handlers for inline HTML event attributes
+    window.setParityAction = setParityAction;
     window.toggleParityIntentional = toggleParityIntentional;
     window.openParityFixedModal = openParityFixedModal;
     window.closeParityFixedModal = closeParityFixedModal;
@@ -909,16 +1153,16 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
     });
 
     document.addEventListener('DOMContentLoaded', () => {
-        seedInitialIntentionalState();
-        // Re-render cards if localStorage restored any non-SSR toggles
+        seedInitialActionState();
+        // Re-render cards if localStorage restored any non-SSR selections
         Object.keys(PARITY_DATA || {}).forEach(code => {
-            const hasLocalDiff = (PARITY_DATA[code].diff_items || []).some(
-                d => Boolean(d.intentional) !== isIntentional(d.id)
+            const hasLocalDiff = allCourseActionableItems(PARITY_DATA[code]).some(
+                d => normalizeAction(d) !== getAction(d.id)
             );
-            if (hasLocalDiff) rerenderCourseCard(code, false);
+            if (hasLocalDiff) rerenderCourseCard(code, '');
         });
         refreshParityFixedBanner();
-        syncRemoteIntentionalState();
+        syncRemoteActionState();
     });
 })();
 """

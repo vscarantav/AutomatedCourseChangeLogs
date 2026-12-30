@@ -17,6 +17,7 @@
 
 const SHEET_NAME = 'IntentionalDifferences';
 const SHARED_TOKEN = ''; // Optional: set a matching PARITY_INTENTIONAL_API_TOKEN in .env
+const INTENTIONAL_ACTION = 'Intentional difference, keep as is';
 
 function _getSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -33,9 +34,12 @@ function _getSheet() {
       'discrepancy_type',
       'description',
       'marked_at',
-      'report_date'
+      'report_date',
+      'action'
     ]);
     sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < 9) {
+    sheet.getRange(1, 9).setValue('action');
   }
   return sheet;
 }
@@ -54,12 +58,16 @@ function _checkToken(token) {
 function _readAllItems(sheet) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return {};
-  const values = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+  const colCount = Math.max(8, Math.min(9, sheet.getLastColumn()));
+  const values = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
   const items = {};
   for (let i = 0; i < values.length; i++) {
     const row = values[i];
     const id = String(row[0] || '').trim();
     if (!id) continue;
+    const actionVal = (colCount >= 9 && String(row[8] || '').trim())
+      ? String(row[8]).trim()
+      : INTENTIONAL_ACTION;
     items[id] = {
       id: id,
       course: String(row[1] || ''),
@@ -69,7 +77,8 @@ function _readAllItems(sheet) {
       description: String(row[5] || ''),
       marked_at: String(row[6] || ''),
       report_date: String(row[7] || ''),
-      intentional: true
+      action: actionVal,
+      intentional: actionVal === INTENTIONAL_ACTION
     };
   }
   return items;
@@ -100,7 +109,8 @@ function doPost(e) {
       return _jsonResponse({ ok: false, error: 'Missing discrepancy id' });
     }
 
-    const isIntentional = Boolean(body.intentional);
+    const actionVal = String(body.action || '').trim() || (body.intentional ? INTENTIONAL_ACTION : '');
+    const isIntentional = actionVal === INTENTIONAL_ACTION;
     const sheet = _getSheet();
     const lastRow = sheet.getLastRow();
     let existingRowIndex = -1;
@@ -115,7 +125,7 @@ function doPost(e) {
       }
     }
 
-    if (isIntentional) {
+    if (actionVal) {
       const rowData = [
         id,
         String(body.course || ''),
@@ -124,7 +134,8 @@ function doPost(e) {
         String(body.discrepancy_type || ''),
         String(body.description || ''),
         String(body.marked_at || new Date().toISOString()),
-        String(body.report_date || '')
+        String(body.report_date || ''),
+        actionVal
       ];
       if (existingRowIndex > 0) {
         sheet.getRange(existingRowIndex, 1, 1, rowData.length).setValues([rowData]);
@@ -135,7 +146,7 @@ function doPost(e) {
       sheet.deleteRow(existingRowIndex);
     }
 
-    return _jsonResponse({ ok: true, id: id, intentional: isIntentional });
+    return _jsonResponse({ ok: true, id: id, action: actionVal, intentional: isIntentional });
   } catch (err) {
     return _jsonResponse({ ok: false, error: String(err) });
   } finally {

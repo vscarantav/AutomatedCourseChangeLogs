@@ -707,25 +707,33 @@ class ParityComparerTests(unittest.TestCase):
                 os.makedirs(os.path.join(root, "course_settings"))
                 os.makedirs(os.path.join(root, "non_cc_assessments"))
 
-            # EN: tagged page + untagged syllabus, discussion, assignment, rubric
+            # EN: tagged page + matched untagged page/assignment/quiz + untagged syllabus, discussion, rubric
             with open(os.path.join(en, "wiki_content", "tagged.html"), "w", encoding="utf-8") as f:
                 f.write("<html><head><title>Tagged Page</title></head><body><p>TranslationID: TEST-PG-001</p></body></html>")
+            with open(os.path.join(en, "wiki_content", "shared-untagged.html"), "w", encoding="utf-8") as f:
+                f.write("<html><head><title>Shared Untagged</title></head><body><p>EN</p></body></html>")
             with open(os.path.join(en, "course_settings", "syllabus.html"), "w", encoding="utf-8") as f:
                 f.write("<html><head><title>Syllabus</title></head><body><p>No ID here</p></body></html>")
             with open(os.path.join(en, "disc1.xml"), "w", encoding="utf-8") as f:
                 f.write("<topic><title>Intro Discussion</title><text>Hello</text></topic>")
             os.makedirs(os.path.join(en, "asg1"))
             with open(os.path.join(en, "asg1", "assignment_settings.xml"), "w", encoding="utf-8") as f:
-                f.write("<assignment><title>Untagged Assignment</title></assignment>")
+                f.write("<assignment><title>W01 Checkpoint</title></assignment>")
+            os.makedirs(os.path.join(en, "quiz1"))
+            with open(os.path.join(en, "quiz1", "assessment_meta.xml"), "w", encoding="utf-8") as f:
+                f.write("<quiz><title>W02 Quiz</title><description></description></quiz>")
             with open(os.path.join(en, "course_settings", "rubrics.xml"), "w", encoding="utf-8") as f:
                 f.write('<rubrics><rubric identifier="r1"><title>Untagged EN Rubric</title><criteria/></rubric></rubrics>')
 
-            # PT: untagged page, quiz, question bank
-            with open(os.path.join(pt, "wiki_content", "extra.html"), "w", encoding="utf-8") as f:
-                f.write("<html><head><title>Página Sem ID</title></head><body><p>Sem ID</p></body></html>")
+            # PT: matched untagged page/assignment/quiz + untagged question bank (not in highlights)
+            with open(os.path.join(pt, "wiki_content", "shared-untagged.html"), "w", encoding="utf-8") as f:
+                f.write("<html><head><title>Página Sem ID</title></head><body><p>PT</p></body></html>")
+            os.makedirs(os.path.join(pt, "asg1"))
+            with open(os.path.join(pt, "asg1", "assignment_settings.xml"), "w", encoding="utf-8") as f:
+                f.write("<assignment><title>S01 Checkpoint</title></assignment>")
             os.makedirs(os.path.join(pt, "quiz1"))
             with open(os.path.join(pt, "quiz1", "assessment_meta.xml"), "w", encoding="utf-8") as f:
-                f.write("<quiz><title>Questionário Sem ID</title><description></description></quiz>")
+                f.write("<quiz><title>S02 Questionário</title><description></description></quiz>")
             with open(os.path.join(pt, "non_cc_assessments", "bank1.xml.qti"), "w", encoding="utf-8") as f:
                 f.write("<questestinterop><objectbank ident='b1'><qtimetadata><qtimetadatafield><fieldlabel>bank_title</fieldlabel><fieldentry>Banco Sem ID</fieldentry></qtimetadatafield></qtimetadata></objectbank></questestinterop>")
 
@@ -736,15 +744,115 @@ class ParityComparerTests(unittest.TestCase):
                 by_pair,
                 {
                     ("EN", "syllabus", "Syllabus"),
+                    ("EN", "page", "Shared Untagged"),
+                    ("EN", "assignment", "W01 Checkpoint"),
                     ("EN", "discussion", "Intro Discussion"),
-                    ("EN", "assignment", "Untagged Assignment"),
+                    ("EN", "quiz", "W02 Quiz"),
                     ("EN", "rubric", "Untagged EN Rubric"),
                     ("PT", "page", "Página Sem ID"),
-                    ("PT", "quiz", "Questionário Sem ID"),
+                    ("PT", "assignment", "S01 Checkpoint"),
+                    ("PT", "quiz", "S02 Questionário"),
                     ("PT", "question_bank", "Banco Sem ID"),
                 },
             )
-            self.assertEqual(compact["stats"]["items_without_translation_id"], 7)
+            self.assertEqual(compact["stats"]["items_without_translation_id"], 10)
+
+    def test_load_discussions_ignores_topic_meta_and_extracts_wrapper_translation_id(self):
+        from parity_comparer import load_discussions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(en)
+            os.makedirs(pt)
+
+            # Real Canvas announcement <topic> with wrapper div TranslationID + companion <topicMeta>
+            with open(os.path.join(en, "gf03dfa371.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<topic xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imsdt_v1p1">\n'
+                    '  <title>Use Your Program Plan to Register For Your Next Class</title>\n'
+                    '  <text texttype="text/html">&lt;div id="TranslationID:COMM150-AN-001"&gt;'
+                    '&lt;p&gt;Registering for your next class?&lt;/p&gt;&lt;/div&gt;</text>\n'
+                    '</topic>\n'
+                )
+            with open(os.path.join(en, "gf79dccead.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<topicMeta identifier="gf79dccead" xmlns="http://canvas.instructure.com/xsd/cccv1p0">\n'
+                    '  <topic_id>gf03dfa371</topic_id>\n'
+                    '  <title>Use Your Program Plan to Register For Your Next Class</title>\n'
+                    '  <type>announcement</type>\n'
+                    '</topicMeta>\n'
+                )
+
+            loaded = load_discussions(en, include_untagged=True)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].title, "Use Your Program Plan to Register For Your Next Class")
+            self.assertEqual(loaded[0].translation_id, "COMM150-AN-001")
+
+            # Missing in PT: must appear ONLY in missing_pt, NEVER in items_without_translation_id
+            report = compare_snapshots("COMM150", en, "COMM150-PT", pt, use_ai=False)
+            self.assertEqual(
+                [(r["category"], r["en_title"], r["translation_id"], r["status"]) for r in report.page_rows],
+                [("discussion", "Use Your Program Plan to Register For Your Next Class", "COMM150-AN-001", "missing_pt")],
+            )
+            self.assertEqual(report.items_without_translation_id, [])
+
+            # When PT has the matching announcement + its own <topicMeta>, pair aligns with zero no-TID items
+            with open(os.path.join(pt, "gpt_topic.xml"), "w", encoding="utf-8") as f:
+                f.write(
+                    '<topic><title>Use seu Plano de Programa</title>'
+                    '<text texttype="text/html">&lt;div id="TranslationID:COMM150-AN-001"&gt;&lt;p&gt;Olá&lt;/p&gt;&lt;/div&gt;</text></topic>'
+                )
+            with open(os.path.join(pt, "gpt_meta.xml"), "w", encoding="utf-8") as f:
+                f.write('<topicMeta identifier="gpt_meta"><topic_id>gpt_topic</topic_id><title>Use seu Plano de Programa</title><type>announcement</type></topicMeta>')
+
+            aligned_report = compare_snapshots("COMM150", en, "COMM150-PT", pt, use_ai=False)
+            self.assertEqual(
+                [(r["category"], r["translation_id"], r["status"]) for r in aligned_report.page_rows],
+                [("discussion", "COMM150-AN-001", "aligned")],
+            )
+            self.assertEqual(aligned_report.items_without_translation_id, [])
+
+    def test_missing_and_extra_in_pt_take_priority_over_without_translation_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            en = os.path.join(tmp, "en")
+            pt = os.path.join(tmp, "pt")
+            os.makedirs(os.path.join(en, "wiki_content"))
+            os.makedirs(os.path.join(pt, "wiki_content"))
+
+            # Matched tagged page so matching_mode is mixed
+            with open(os.path.join(en, "wiki_content", "intro.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Intro</title><body><p>TranslationID: C-PG-001</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "intro-pt.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Introdução</title><body><p>TranslationID: C-PG-001</p></body></html>")
+
+            # Untagged EN page missing in PT -> Missing in PT only
+            with open(os.path.join(en, "wiki_content", "only-en.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Only EN Page</title><body><p>EN only</p></body></html>")
+
+            # Untagged PT page extra in PT -> Extra in PT only
+            with open(os.path.join(pt, "wiki_content", "only-pt.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Leitor imersivo</title><body><p>PT only</p></body></html>")
+
+            # Matched untagged pages (by slug) -> still reported in Without Translation ID
+            with open(os.path.join(en, "wiki_content", "shared.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Shared EN</title><body><p>Shared</p></body></html>")
+            with open(os.path.join(pt, "wiki_content", "shared.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>Shared PT</title><body><p>Compartilhado</p></body></html>")
+
+            report = compare_snapshots("COMM150", en, "COMM150-PT", pt, use_ai=False)
+            compact = parity_report_to_compact(report)
+
+            missing_titles = [r["en_title"] for r in compact["page_rows"] if r["status"] == "missing_pt"]
+            extra_titles = [r["pt_title"] for r in compact["page_rows"] if r["status"] == "extra_pt"]
+            no_tid_pairs = {(i["language"], i["title"]) for i in compact["items_without_translation_id"]}
+
+            self.assertEqual(missing_titles, ["Only EN Page"])
+            self.assertEqual(extra_titles, ["Leitor imersivo"])
+            self.assertEqual(no_tid_pairs, {("EN", "Shared EN"), ("PT", "Shared PT")})
+            self.assertEqual(compact["stats"]["items_without_translation_id"], 2)
 
 
 if __name__ == "__main__":

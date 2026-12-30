@@ -19,6 +19,37 @@ STATE_REL_PATH = os.path.join("data", "parity_state.json")
 HISTORY_REL_DIR = os.path.join("data", "parity_history")
 SNAPSHOT_FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
+INTENTIONAL_ACTION = "Intentional difference, keep as is"
+PARITY_ACTION_OPTIONS = {
+    "missing_pt": [
+        "Add to Portuguese",
+        "Remove from English",
+        INTENTIONAL_ACTION,
+    ],
+    "extra_pt": [
+        "Add to English",
+        "Remove from PT",
+        INTENTIONAL_ACTION,
+    ],
+    "drift": [
+        INTENTIONAL_ACTION,
+        "Fix PT to match EN",
+        "Fix EN to match PT",
+    ],
+}
+
+
+def normalize_parity_action(entry: Optional[dict]) -> str:
+    """Resolve an item's canonical action string (supporting legacy intentional=True)."""
+    if not isinstance(entry, dict):
+        return ""
+    raw = str(entry.get("action") or "").strip()
+    if raw:
+        return raw
+    if entry.get("intentional"):
+        return INTENTIONAL_ACTION
+    return ""
+
 
 def _normalize_key_part(value: str) -> str:
     text = str(value or "").strip().lower()
@@ -64,6 +95,7 @@ def default_parity_state() -> dict:
         "key_to_id": {},
         "ai_cache": {},
         "intentional": {},
+        "actions": {},
     }
 
 
@@ -81,7 +113,7 @@ def load_parity_state(root_dir: str) -> dict:
 
     state = default_parity_state()
     state.update(data)
-    for k in ("course_counters", "entries", "key_to_id", "ai_cache", "intentional"):
+    for k in ("course_counters", "entries", "key_to_id", "ai_cache", "intentional", "actions"):
         if not isinstance(state.get(k), dict):
             state[k] = {}
     return state
@@ -452,20 +484,39 @@ def assign_parity_ids(
                 used_ids.add(row_id)
 
     # Highlights not already represented in page_rows (legacy/non-TID fallback)
+    prioritized_missing_extra = set()
+    for row in (parity.get("page_rows") or []):
+        status = str(row.get("status") or "aligned")
+        category = _normalize_category(row.get("category", "page"))
+        if status == "missing_pt":
+            t = _normalize_key_part(row.get("en_title") or "")
+            if t:
+                prioritized_missing_extra.add(("EN", category, t))
+        elif status == "extra_pt":
+            t = _normalize_key_part(row.get("pt_title") or "")
+            if t:
+                prioritized_missing_extra.add(("PT", category, t))
+
     for item in (parity.get("highlights") or []):
-        if item.get("id"):
+        msg = str(item.get("message") or "")
+        msg_low = msg.lower()
+        if "missing a translationid" in msg_low:
             continue
         category = _normalize_category(item.get("category", "page"))
         en_t = str(item.get("en_title") or "")
         pt_t = str(item.get("pt_title") or "")
-        msg = str(item.get("message") or "")
-        msg_low = msg.lower()
         if (en_t and not pt_t) or "missing in pt" in msg_low or "unmatched in pt" in msg_low:
             sec = "missing_pt"
+            if en_t:
+                prioritized_missing_extra.add(("EN", category, _normalize_key_part(en_t)))
         elif (pt_t and not en_t) or "no en counterpart" in msg_low or "no en match" in msg_low or "unmatched to en" in msg_low:
             sec = "extra_pt"
+            if pt_t:
+                prioritized_missing_extra.add(("PT", category, _normalize_key_part(pt_t)))
         else:
             sec = "drift"
+        if item.get("id"):
+            continue
         scope = _item_scope_key(course_code, category, item)
         key = f"{scope}|{sec}"
         item_id = _upsert_entry(
@@ -486,11 +537,14 @@ def assign_parity_ids(
         item["id"] = item_id
         used_ids.add(item_id)
 
-    # Items without Translation ID
+    # Items without Translation ID (Missing in PT / Extra in PT take priority)
+    deduped_no_tid = []
     for item in (parity.get("items_without_translation_id") or []):
         category = _normalize_category(item.get("category", "page"))
         lang = str(item.get("language") or "EN").upper()
         title = str(item.get("title") or "")
+        if (lang, category, _normalize_key_part(title)) in prioritized_missing_extra:
+            continue
         file_id = str(item.get("file_id") or "")
         ident = _normalize_key_part(file_id or title)
         key = f"{course_code}|no_tid|{lang}|{category}|{ident}"
@@ -512,6 +566,9 @@ def assign_parity_ids(
         )
         item["id"] = item_id
         used_ids.add(item_id)
+        deduped_no_tid.append(item)
+    if "items_without_translation_id" in parity:
+        parity["items_without_translation_id"] = deduped_no_tid
 
     return parity
 
@@ -565,11 +622,13 @@ def fetch_remote_intentional_state(
     result: Dict[str, dict] = {}
     for entry in raw_items:
         if isinstance(entry, str) and entry.strip():
-            result[entry.strip()] = {"id": entry.strip()}
+            result[entry.strip()] = {"id": entry.strip(), "action": INTENTIONAL_ACTION, "intentional": True}
         elif isinstance(entry, dict) and entry.get("id"):
             disc_id = str(entry["id"]).strip()
-            if entry.get("intentional", True):
-                result[disc_id] = dict(entry, id=disc_id)
+            action_val = normalize_parity_action(entry)
+            if action_val:
+                rec = dict(entry, id=disc_id, action=action_val, intentional=(action_val == INTENTIONAL_ACTION))
+                result[disc_id] = rec
     return result
 
 
@@ -578,20 +637,52 @@ def sync_intentional_state(
     api_url: Optional[str] = None,
     api_token: Optional[str] = None,
 ) -> Dict[str, dict]:
-    """Pull remote Intentional Differences into ``state['intentional']`` when configured."""
+    """Pull remote Actions / Intentional Differences into ``state['actions']`` and
+    ``state['intentional']`` when configured.
+
+    Returns the dict of items marked as Intentional Differences.
+    """
     remote = fetch_remote_intentional_state(api_url, api_token=api_token)
     if remote is None:
-        return dict(state.get("intentional") or {})
+        merged_actions: Dict[str, dict] = {}
+        for disc_id, info in (state.get("intentional") or {}).items():
+            if not disc_id or not isinstance(info, dict):
+                continue
+            action_val = normalize_parity_action(info)
+            if action_val:
+                merged_actions[disc_id] = dict(info, id=disc_id, action=action_val, intentional=(action_val == INTENTIONAL_ACTION))
+        for disc_id, info in (state.get("actions") or {}).items():
+            if not disc_id or not isinstance(info, dict):
+                continue
+            action_val = normalize_parity_action(info)
+            if action_val:
+                merged_actions[disc_id] = dict(info, id=disc_id, action=action_val, intentional=(action_val == INTENTIONAL_ACTION))
+        state["actions"] = merged_actions
+        state["intentional"] = {
+            k: v for k, v in merged_actions.items() if v.get("action") == INTENTIONAL_ACTION
+        }
+        return dict(state["intentional"])
 
-    merged: Dict[str, dict] = {}
-    prev_local = state.get("intentional") or {}
+    merged_actions = {}
+    prev_actions = dict(state.get("intentional") or {})
+    prev_actions.update(state.get("actions") or {})
     for disc_id, info in remote.items():
-        base = dict(prev_local.get(disc_id) or {})
+        if not isinstance(info, dict):
+            continue
+        action_val = normalize_parity_action(info)
+        if not action_val:
+            continue
+        base = dict(prev_actions.get(disc_id) or {})
         base.update(info)
         base["id"] = disc_id
-        merged[disc_id] = base
-    state["intentional"] = merged
-    return merged
+        base["action"] = action_val
+        base["intentional"] = action_val == INTENTIONAL_ACTION
+        merged_actions[disc_id] = base
+    state["actions"] = merged_actions
+    state["intentional"] = {
+        k: v for k, v in merged_actions.items() if v.get("action") == INTENTIONAL_ACTION
+    }
+    return dict(state["intentional"])
 
 
 def _collect_course_parity_snapshot(
@@ -667,7 +758,7 @@ def _collect_course_parity_snapshot(
                 location="",
                 discrepancy_type="Missing in Portuguese",
                 description=str(row.get("detail") or "Added missing Portuguese item."),
-                can_be_intentional=False,
+                can_be_intentional=True,
             )
         elif status == "extra_pt":
             _record_item(
@@ -681,7 +772,7 @@ def _collect_course_parity_snapshot(
                 location="",
                 discrepancy_type="Extra in Portuguese",
                 description=str(row.get("detail") or "Resolved extra Portuguese item."),
-                can_be_intentional=False,
+                can_be_intentional=True,
             )
         elif status == "drift" or discrepancies:
             if discrepancies:
@@ -889,20 +980,32 @@ def apply_parity_tracking(
             if p_str and p_str not in rec["programs"]:
                 rec["programs"].append(p_str)
 
-    # Assign stable IDs + mark intentional flags on Different Content items
+    # Assign stable IDs + attach saved action / intentional flags for SSR
+    actions_map = dict(active_state.get("actions") or {})
     snapshot_courses: Dict[str, dict] = {}
     for en_code in sorted(pair_records.keys()):
         rec = pair_records[en_code]
         parity = rec["parity"]
         assign_parity_ids(parity, active_state, report_date=date_iso)
-        # Mark intentional flag directly on Different Content rows/discrepancies for SSR
         for row in (parity.get("page_rows") or []):
+            status = str(row.get("status") or "aligned")
             discrepancies = row.get("discrepancies") or []
             if discrepancies:
                 for disc in discrepancies:
-                    disc["intentional"] = bool(disc.get("id") in intentional_ids)
-            elif row.get("status") == "drift":
-                row["intentional"] = bool(row.get("id") in intentional_ids)
+                    d_id = str(disc.get("id") or "")
+                    act = normalize_parity_action(actions_map.get(d_id))
+                    disc["action"] = act
+                    disc["intentional"] = bool(act == INTENTIONAL_ACTION or d_id in intentional_ids)
+            elif status in {"missing_pt", "extra_pt", "drift"}:
+                r_id = str(row.get("id") or "")
+                act = normalize_parity_action(actions_map.get(r_id))
+                row["action"] = act
+                row["intentional"] = bool(act == INTENTIONAL_ACTION or r_id in intentional_ids)
+        for hl in (parity.get("highlights") or []):
+            h_id = str(hl.get("id") or "")
+            act = normalize_parity_action(actions_map.get(h_id))
+            hl["action"] = act
+            hl["intentional"] = bool(act == INTENTIONAL_ACTION or h_id in intentional_ids)
 
         snapshot_courses[en_code] = _collect_course_parity_snapshot(
             en_code,

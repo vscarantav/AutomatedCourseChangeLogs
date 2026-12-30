@@ -308,6 +308,56 @@ def _classify_highlight_status(item):
     return "drift"
 
 
+PARITY_INTENTIONAL_ACTION = "Intentional difference, keep as is"
+PARITY_ACTION_OPTIONS = {
+    "missing_pt": [
+        "Add to Portuguese",
+        "Remove from English",
+        PARITY_INTENTIONAL_ACTION,
+    ],
+    "extra_pt": [
+        "Add to English",
+        "Remove from PT",
+        PARITY_INTENTIONAL_ACTION,
+    ],
+    "drift": [
+        PARITY_INTENTIONAL_ACTION,
+        "Fix PT to match EN",
+        "Fix EN to match PT",
+    ],
+}
+
+
+def _resolve_parity_action(item):
+    if not isinstance(item, dict):
+        return ""
+    raw = str(item.get("action") or "").strip()
+    if raw:
+        return raw
+    if item.get("intentional"):
+        return PARITY_INTENTIONAL_ACTION
+    return ""
+
+
+def _render_parity_action_select(course_code, disc_id, source_section, selected_action=""):
+    options = PARITY_ACTION_OPTIONS.get(source_section) or []
+    if not options:
+        return ""
+    course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
+    disc_id_js = html.escape(json.dumps(str(disc_id or "")), quote=True)
+    selected = str(selected_action or "").strip()
+    opts_html = [f"<option value=''{'' if selected else ' selected'}>Select action…</option>"]
+    for opt in options:
+        sel = " selected" if selected == opt else ""
+        safe_opt = html.escape(opt, quote=True)
+        opts_html.append(f"<option value='{safe_opt}'{sel}>{html.escape(opt)}</option>")
+    return (
+        f"<select class='parity-action-select' aria-label='Select action' "
+        f"onchange=\"window.setParityAction({course_js}, {disc_id_js}, this.value)\">"
+        f"{''.join(opts_html)}</select>"
+    )
+
+
 def _render_parity_qa_item(row, section_kind, course_code=""):
     cat_badge = parity_category_badge(row.get("category", "page"))
     raw_en_t = str(row.get("en_title") or "")
@@ -320,20 +370,31 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
     item_id = str(row.get("id") or "")
     safe_item_id = html.escape(item_id, quote=True)
     page_key = html.escape(str(row.get("page_key") or item_id or raw_en_t or raw_pt_t), quote=True)
-    course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
 
     if section_kind == "missing_pt":
         pill = "<span class='parity-status-pill parity-status-missing_pt'>Missing in PT</span>"
         title_html = f"{cat_badge}<strong>{en_t}</strong>"
         loc_html = _build_location_cell_html(raw_en_t, "", en_url, "")
         detail_txt = html.escape(str(row.get("detail") or "EN item is missing in PT."))
-        body_html = f"<div style='color: var(--audit-red); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
+        action_select = _render_parity_action_select(course_code, item_id, "missing_pt", _resolve_parity_action(row))
+        body_html = (
+            f"<div class='parity-item-detail-row' data-disc-id='{safe_item_id}' style='color: var(--audit-red); font-size: 0.88rem;'>"
+            f"<div class='parity-item-detail-main'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
+            f"<div class='parity-action-inline'><span class='parity-action-label'>Action</span>{action_select}</div>"
+            f"</div>"
+        )
     elif section_kind == "extra_pt":
         pill = "<span class='parity-status-pill parity-status-extra_pt'>Extra in PT</span>"
         title_html = f"{cat_badge}<strong>{pt_t}</strong>"
         loc_html = _build_location_cell_html("", raw_pt_t, "", pt_url)
         detail_txt = html.escape(str(row.get("detail") or "PT item has no EN counterpart."))
-        body_html = f"<div style='color: var(--audit-navy-2); font-size: 0.88rem;'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
+        action_select = _render_parity_action_select(course_code, item_id, "extra_pt", _resolve_parity_action(row))
+        body_html = (
+            f"<div class='parity-item-detail-row' data-disc-id='{safe_item_id}' style='color: var(--audit-navy-2); font-size: 0.88rem;'>"
+            f"<div class='parity-item-detail-main'>{loc_html}<div style='margin-top: 4px;'>{detail_txt}</div></div>"
+            f"<div class='parity-action-inline'><span class='parity-action-label'>Action</span>{action_select}</div>"
+            f"</div>"
+        )
     elif section_kind == "drift":
         title_html = (
             f"{cat_badge}"
@@ -349,7 +410,6 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
             disc_rows = []
             for idx_d, d in enumerate(discrepancies):
                 disc_id = str(d.get("id") or "")
-                disc_id_js = html.escape(json.dumps(disc_id), quote=True)
                 safe_disc_id = html.escape(disc_id, quote=True)
                 sub_loc = html.escape(str(d.get("location") or ""))
                 en_snip = html.escape(str(d.get("english") or "[N/A]"))
@@ -366,6 +426,9 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
                     if idx_d == 0
                     else ""
                 )
+                action_select = _render_parity_action_select(
+                    course_code, disc_id, "drift", _resolve_parity_action(d)
+                )
                 disc_rows.append(
                     f"<tr data-disc-id='{safe_disc_id}'>"
                     f"{loc_td}"
@@ -373,11 +436,7 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
                     f"<td class='parity-snippet'>{pt_snip}</td>"
                     f"<td>{d_badge}</td>"
                     f"<td>{desc_cell}</td>"
-                    f"<td class='parity-intentional-cell'>"
-                    f"<input type='checkbox' class='parity-intentional-cb' "
-                    f"aria-label='Mark discrepancy as intentional difference' "
-                    f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
-                    f"</td>"
+                    f"<td class='parity-action-cell'>{action_select}</td>"
                     "</tr>"
                 )
             body_html = f"""
@@ -390,7 +449,7 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
                             <th>Portuguese (Translated)</th>
                             <th>Discrepancy Type</th>
                             <th>Description</th>
-                            <th>Intentional</th>
+                            <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -403,14 +462,12 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
             pill = "<span class='parity-status-pill parity-status-drift'>Different Content</span>"
             loc_html = _build_location_cell_html(raw_en_t, raw_pt_t, en_url, pt_url)
             detail_txt = html.escape(str(row.get("detail") or "Content differs between EN and PT."))
-            disc_id_js = html.escape(json.dumps(item_id), quote=True)
+            action_select = _render_parity_action_select(course_code, item_id, "drift", _resolve_parity_action(row))
             body_html = (
-                f"<div data-disc-id='{safe_item_id}' style='font-size: 0.88rem;'>{loc_html}"
-                f"<div style='margin-top: 6px;'>{detail_txt}</div>"
-                f"<label class='parity-intentional-inline'>"
-                f"<input type='checkbox' class='parity-intentional-cb' "
-                f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\"> "
-                f"Mark as intentional difference</label></div>"
+                f"<div class='parity-item-detail-row' data-disc-id='{safe_item_id}' style='font-size: 0.88rem;'>"
+                f"<div class='parity-item-detail-main'>{loc_html}<div style='margin-top: 6px;'>{detail_txt}</div></div>"
+                f"<div class='parity-action-inline'><span class='parity-action-label'>Action</span>{action_select}</div>"
+                f"</div>"
             )
     elif section_kind == "no_tid":
         lang = str(row.get("language") or "EN").upper()
@@ -464,15 +521,15 @@ def _render_parity_qa_item(row, section_kind, course_code=""):
     """
 
 
-def _render_intentional_table_html(intentional_items, course_code=""):
-    if not intentional_items:
-        return "<p class='parity-section-empty'>No differences have been marked as intentional.</p>"
-    course_js = html.escape(json.dumps(str(course_code or "")), quote=True)
+def _render_actioned_items_table_html(items, course_code="", empty_msg="No items found."):
+    if not items:
+        return f"<p class='parity-section-empty'>{html.escape(empty_msg)}</p>"
     rows_html = []
-    for d in intentional_items:
+    for d in items:
         disc_id = str(d.get("id") or "")
         safe_id = html.escape(disc_id, quote=True)
-        disc_id_js = html.escape(json.dumps(disc_id), quote=True)
+        source_section = str(d.get("source_section") or "drift")
+        cat_badge = parity_category_badge(d.get("category", "page"))
         loc_html = _build_location_cell_html(
             d.get("en_title") or "",
             d.get("pt_title") or "",
@@ -482,25 +539,29 @@ def _render_intentional_table_html(intentional_items, course_code=""):
         sub_loc = html.escape(str(d.get("location") or ""))
         en_snip = html.escape(str(d.get("english") or "[N/A]"))
         pt_snip = html.escape(str(d.get("portuguese") or "[N/A]"))
-        d_badge = parity_discrepancy_badge(d.get("discrepancy_type"))
+        if source_section == "missing_pt":
+            d_badge = "<span class='parity-status-pill parity-status-missing_pt'>Missing in PT</span>"
+        elif source_section == "extra_pt":
+            d_badge = "<span class='parity-status-pill parity-status-extra_pt'>Extra in PT</span>"
+        else:
+            d_badge = parity_discrepancy_badge(d.get("discrepancy_type"))
         desc = html.escape(str(d.get("description") or d.get("detail") or ""))
         desc_cell = (
             f"<div class='parity-row-element'>{sub_loc}</div><div>{desc}</div>"
             if sub_loc
             else desc
         )
+        action_select = _render_parity_action_select(
+            course_code, disc_id, source_section, _resolve_parity_action(d)
+        )
         rows_html.append(
             f"<tr data-disc-id='{safe_id}'>"
-            f"<td class='parity-location-merged'>{loc_html}</td>"
+            f"<td class='parity-location-merged'><div style='margin-bottom: 4px;'>{cat_badge}</div>{loc_html}</td>"
             f"<td class='parity-snippet'>{en_snip}</td>"
             f"<td class='parity-snippet'>{pt_snip}</td>"
             f"<td>{d_badge}</td>"
             f"<td>{desc_cell}</td>"
-            f"<td class='parity-intentional-cell'>"
-            f"<input type='checkbox' class='parity-intentional-cb' checked "
-            f"aria-label='Unmark discrepancy as intentional difference' "
-            f"onchange=\"window.toggleParityIntentional({course_js}, {disc_id_js}, this.checked)\">"
-            f"</td>"
+            f"<td class='parity-action-cell'>{action_select}</td>"
             "</tr>"
         )
     return f"""
@@ -513,7 +574,7 @@ def _render_intentional_table_html(intentional_items, course_code=""):
                     <th>Portuguese (Translated)</th>
                     <th>Discrepancy Type</th>
                     <th>Description</th>
-                    <th>Intentional</th>
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -522,6 +583,14 @@ def _render_intentional_table_html(intentional_items, course_code=""):
         </table>
     </div>
     """
+
+
+def _render_intentional_table_html(intentional_items, course_code=""):
+    return _render_actioned_items_table_html(
+        intentional_items,
+        course_code=course_code,
+        empty_msg="No differences have been marked as intentional.",
+    )
 
 
 def _section_gap_count(rows_list, kind):
@@ -567,6 +636,9 @@ def _partition_parity_sections(parity):
 
     combined_rows = [dict(r) for r in page_rows]
     for item in highlight_items:
+        msg_low = str(item.get("message") or "").lower()
+        if "missing a translationid" in msg_low:
+            continue
         tid = str(item.get("translation_id") or "")
         if tid and tid in represented_tids:
             continue
@@ -589,6 +661,8 @@ def _partition_parity_sections(parity):
             "pt_url": item.get("pt_url") or "",
             "status": _classify_highlight_status(item),
             "detail": item.get("message") or "",
+            "action": item.get("action") or "",
+            "intentional": bool(item.get("intentional")),
             "discrepancies": [],
         })
 
@@ -640,16 +714,79 @@ def _partition_parity_sections(parity):
         if item.get("id"):
             used_ids.add(str(item["id"]).strip())
 
-    # Ensure IDs on missing & extra rows
+    # Ensure IDs on missing & extra rows and partition into open vs Actions vs Intentional Differences
+    open_missing_pt_rows = []
+    open_extra_pt_rows = []
+    diff_content_rows = []
+    action_items = []
+    intentional_items = []
+    all_missing_client_items = []
+    all_extra_client_items = []
+    all_diff_client_items = []
+
     for r in missing_pt_rows:
         r["id"] = _ensure_id(r.get("id"))
+        cat = _normalize_parity_category(r.get("category", "page"))
+        act = _resolve_parity_action(r)
+        is_int = act == PARITY_INTENTIONAL_ACTION
+        r["action"] = act
+        r["intentional"] = is_int
+        flat = {
+            "id": r["id"],
+            "source_section": "missing_pt",
+            "category": cat,
+            "en_title": str(r.get("en_title") or ""),
+            "pt_title": "",
+            "en_url": str(r.get("en_url") or ""),
+            "pt_url": "",
+            "location": "",
+            "english": str(r.get("en_title") or "[N/A]"),
+            "portuguese": "[N/A]",
+            "discrepancy_type": "Missing in PT",
+            "description": str(r.get("detail") or "EN item is missing in PT."),
+            "detail": str(r.get("detail") or "EN item is missing in PT."),
+            "action": act,
+            "intentional": is_int,
+        }
+        all_missing_client_items.append(flat)
+        if is_int:
+            intentional_items.append(flat)
+        elif act:
+            action_items.append(flat)
+        else:
+            open_missing_pt_rows.append(r)
+
     for r in extra_pt_rows:
         r["id"] = _ensure_id(r.get("id"))
-
-    # Split Different Content into open vs Intentional Differences while collecting flat client items
-    diff_content_rows = []
-    intentional_items = []
-    all_diff_client_items = []
+        cat = _normalize_parity_category(r.get("category", "page"))
+        act = _resolve_parity_action(r)
+        is_int = act == PARITY_INTENTIONAL_ACTION
+        r["action"] = act
+        r["intentional"] = is_int
+        flat = {
+            "id": r["id"],
+            "source_section": "extra_pt",
+            "category": cat,
+            "en_title": "",
+            "pt_title": str(r.get("pt_title") or ""),
+            "en_url": "",
+            "pt_url": str(r.get("pt_url") or ""),
+            "location": "",
+            "english": "[N/A]",
+            "portuguese": str(r.get("pt_title") or "[N/A]"),
+            "discrepancy_type": "Extra in PT",
+            "description": str(r.get("detail") or "PT item has no EN counterpart."),
+            "detail": str(r.get("detail") or "PT item has no EN counterpart."),
+            "action": act,
+            "intentional": is_int,
+        }
+        all_extra_client_items.append(flat)
+        if is_int:
+            intentional_items.append(flat)
+        elif act:
+            action_items.append(flat)
+        else:
+            open_extra_pt_rows.append(r)
 
     for idx_r, row in enumerate(raw_diff_rows):
         cat = _normalize_parity_category(row.get("category", "page"))
@@ -660,9 +797,13 @@ def _partition_parity_sections(parity):
             for d in discrepancies:
                 d_copy = dict(d)
                 d_copy["id"] = _ensure_id(d_copy.get("id"))
-                is_int = bool(d_copy.get("intentional"))
+                act = _resolve_parity_action(d_copy)
+                is_int = act == PARITY_INTENTIONAL_ACTION
+                d_copy["action"] = act
+                d_copy["intentional"] = is_int
                 flat = {
                     "id": d_copy["id"],
+                    "source_section": "drift",
                     "page_key": page_key,
                     "category": cat,
                     "en_title": str(row.get("en_title") or ""),
@@ -676,11 +817,14 @@ def _partition_parity_sections(parity):
                     "description": str(d_copy.get("description") or ""),
                     "detail": str(row.get("detail") or ""),
                     "has_table_detail": True,
+                    "action": act,
                     "intentional": is_int,
                 }
                 all_diff_client_items.append(flat)
                 if is_int:
                     intentional_items.append(flat)
+                elif act:
+                    action_items.append(flat)
                 else:
                     open_discs.append(d_copy)
             if open_discs:
@@ -692,9 +836,13 @@ def _partition_parity_sections(parity):
             row_copy = dict(row)
             row_copy["id"] = _ensure_id(row_copy.get("id"))
             row_copy["page_key"] = page_key
-            is_int = bool(row_copy.get("intentional"))
+            act = _resolve_parity_action(row_copy)
+            is_int = act == PARITY_INTENTIONAL_ACTION
+            row_copy["action"] = act
+            row_copy["intentional"] = is_int
             flat = {
                 "id": row_copy["id"],
+                "source_section": "drift",
                 "page_key": page_key,
                 "category": cat,
                 "en_title": str(row_copy.get("en_title") or ""),
@@ -708,33 +856,55 @@ def _partition_parity_sections(parity):
                 "description": str(row_copy.get("detail") or "Content differs between EN and PT."),
                 "detail": str(row_copy.get("detail") or ""),
                 "has_table_detail": False,
+                "action": act,
                 "intentional": is_int,
             }
             all_diff_client_items.append(flat)
             if is_int:
                 intentional_items.append(flat)
+            elif act:
+                action_items.append(flat)
             else:
                 diff_content_rows.append(row_copy)
+
+    # Missing in Portuguese and Extra in Portuguese take priority over
+    # Without Translation ID — never display the same item in both sections.
+    prioritized_missing_extra = set()
+    for r in missing_pt_rows:
+        cat = _normalize_parity_category(r.get("category", "page"))
+        t = str(r.get("en_title") or "").strip().lower()
+        if t:
+            prioritized_missing_extra.add(("EN", cat, t))
+    for r in extra_pt_rows:
+        cat = _normalize_parity_category(r.get("category", "page"))
+        t = str(r.get("pt_title") or "").strip().lower()
+        if t:
+            prioritized_missing_extra.add(("PT", cat, t))
 
     no_tid_rows = []
     if "items_without_translation_id" in parity:
         for item in parity.get("items_without_translation_id") or []:
+            cat = _normalize_parity_category(item.get("category", "page"))
+            lang = str(item.get("language") or "EN").upper()
+            title = item.get("title") or ""
+            if (lang, cat, str(title).strip().lower()) in prioritized_missing_extra:
+                continue
             no_tid_rows.append({
                 "id": _ensure_id(item.get("id")),
-                "category": _normalize_parity_category(item.get("category", "page")),
-                "language": str(item.get("language") or "EN").upper(),
-                "title": item.get("title") or "",
+                "category": cat,
+                "language": lang,
+                "title": title,
                 "url": item.get("url") or "",
             })
     else:
         seen_no_tid = set()
         for row in combined_rows:
-            if row.get("translation_id"):
+            if row.get("translation_id") or row.get("status") in {"missing_pt", "extra_pt"}:
                 continue
             cat = _normalize_parity_category(row.get("category", "page"))
             if row.get("en_title"):
                 key = ("EN", cat, str(row.get("en_title")).strip().lower())
-                if key not in seen_no_tid:
+                if key not in seen_no_tid and key not in prioritized_missing_extra:
                     seen_no_tid.add(key)
                     no_tid_rows.append({
                         "id": _ensure_id(""),
@@ -745,7 +915,7 @@ def _partition_parity_sections(parity):
                     })
             if row.get("pt_title"):
                 key = ("PT", cat, str(row.get("pt_title")).strip().lower())
-                if key not in seen_no_tid:
+                if key not in seen_no_tid and key not in prioritized_missing_extra:
                     seen_no_tid.add(key)
                     no_tid_rows.append({
                         "id": _ensure_id(""),
@@ -764,34 +934,17 @@ def _partition_parity_sections(parity):
     )
 
     total_gaps = (
-        _section_gap_count(missing_pt_rows, "missing_pt")
-        + _section_gap_count(extra_pt_rows, "extra_pt")
+        _section_gap_count(open_missing_pt_rows, "missing_pt")
+        + _section_gap_count(open_extra_pt_rows, "extra_pt")
         + _section_gap_count(diff_content_rows, "drift")
         + _section_gap_count(no_tid_rows, "no_tid")
+        + len(action_items)
     )
 
     client_data = {
         "en_code": en_code,
-        "missing_items": [
-            {
-                "id": r.get("id") or "",
-                "category": _normalize_parity_category(r.get("category", "page")),
-                "en_title": str(r.get("en_title") or ""),
-                "en_url": str(r.get("en_url") or ""),
-                "detail": str(r.get("detail") or "EN item is missing in PT."),
-            }
-            for r in missing_pt_rows
-        ],
-        "extra_items": [
-            {
-                "id": r.get("id") or "",
-                "category": _normalize_parity_category(r.get("category", "page")),
-                "pt_title": str(r.get("pt_title") or ""),
-                "pt_url": str(r.get("pt_url") or ""),
-                "detail": str(r.get("detail") or "PT item has no EN counterpart."),
-            }
-            for r in extra_pt_rows
-        ],
+        "missing_items": all_missing_client_items,
+        "extra_items": all_extra_client_items,
         "diff_items": all_diff_client_items,
         "no_tid_items": [
             {
@@ -817,9 +970,10 @@ def _partition_parity_sections(parity):
     }
 
     return {
-        "missing_pt_rows": missing_pt_rows,
-        "extra_pt_rows": extra_pt_rows,
+        "missing_pt_rows": open_missing_pt_rows,
+        "extra_pt_rows": open_extra_pt_rows,
         "diff_content_rows": diff_content_rows,
+        "action_items": action_items,
         "intentional_items": intentional_items,
         "no_tid_rows": no_tid_rows,
         "aligned_rows": aligned_rows,
@@ -851,6 +1005,7 @@ def generate_en_pt_parity_html(parity, compact=False):
     missing_pt_rows = sections["missing_pt_rows"]
     extra_pt_rows = sections["extra_pt_rows"]
     diff_content_rows = sections["diff_content_rows"]
+    action_items = sections["action_items"]
     intentional_items = sections["intentional_items"]
     no_tid_rows = sections["no_tid_rows"]
     aligned_rows = sections["aligned_rows"]
@@ -875,6 +1030,26 @@ def generate_en_pt_parity_html(parity, compact=False):
             </div>
         </details>
         """
+
+    actions_body = _render_actioned_items_table_html(
+        action_items,
+        course_code=course_code,
+        empty_msg="No actions have been selected yet.",
+    )
+    actions_section_html = f"""
+        <details class="parity-section-group parity-section-actions">
+            <summary class="parity-section-header">
+                <span class="parity-section-title">Actions</span>
+                <span class="parity-section-meta">
+                    <span class="parity-section-count">{len(action_items)}</span>
+                    <span class="parity-section-chevron" aria-hidden="true">&#9660;</span>
+                </span>
+            </summary>
+            <div class="parity-section-body">
+                {actions_body}
+            </div>
+        </details>
+    """
 
     intentional_body = _render_intentional_table_html(intentional_items, course_code=course_code)
     intentional_section_html = f"""
@@ -921,6 +1096,7 @@ def generate_en_pt_parity_html(parity, compact=False):
             "no_tid",
             "All Canvas items have a Translation ID.",
         ),
+        actions_section_html,
         intentional_section_html,
     ]
 

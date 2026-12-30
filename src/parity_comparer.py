@@ -458,15 +458,18 @@ def load_discussions(snapshot_dir: str, include_untagged: bool = False) -> list:
                 text = handle.read()
         except OSError:
             continue
-        if "<topic" not in text:
+        # Match actual <topic> discussion/announcement XMLs only — ignore
+        # Canvas companion <topicMeta> metadata sidecars, which carry no body
+        # HTML or TranslationID.
+        if not re.search(r"<topic(?:\s|>)", text, re.I):
             continue
-        tid = extract_translation_id(text)
+        text_m = re.search(r"<text\b[^>]*>(.*?)</text>", text, re.I | re.S)
+        inner_html = html_lib.unescape(text_m.group(1)) if text_m else ""
+        tid = _body_translation_id(inner_html) or extract_translation_id(text)
         if not tid and not include_untagged:
             continue
         title_match = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
         title = html_lib.unescape(title_match.group(1).strip()) if title_match else slug_from_filename(name)
-        text_m = re.search(r"<text\b[^>]*>(.*?)</text>", text, re.I | re.S)
-        inner_html = html_lib.unescape(text_m.group(1)) if text_m else ""
         items.append(
             ResourceItem(
                 kind="discussion",
@@ -548,8 +551,9 @@ def load_assignments(snapshot_dir: str) -> list:
                     except OSError:
                         continue
                     html_content_path = html_path
-                    if not tid:
-                        tid = extract_translation_id(html_content)
+                    body_tid = _body_translation_id(html_content)
+                    if body_tid:
+                        tid = body_tid
                     if not metrics:
                         metrics = extract_html_structure(html_content)
                     break
@@ -2104,7 +2108,29 @@ def compare_snapshots(
                 }
             )
 
-    # Collect every Canvas item lacking a TranslationID across all item types (EN and PT)
+    # Collect every Canvas item lacking a TranslationID across all item types (EN and PT).
+    # Missing in PT and Extra in PT take priority over Without Translation ID so an item
+    # is never listed in both groups.
+    prioritized_missing_extra_ids = set()
+    prioritized_missing_extra_titles = set()
+    for en in page_missing:
+        if en.file_id:
+            prioritized_missing_extra_ids.add(("EN", "page", en.file_id))
+    for pt in page_extra:
+        if pt.file_id:
+            prioritized_missing_extra_ids.add(("PT", "page", pt.file_id))
+    for row in page_rows:
+        status = row.get("status")
+        cat = str(row.get("category") or "page").strip().lower()
+        if status == "missing_pt":
+            title_key = str(row.get("en_title") or "").strip().lower()
+            if title_key:
+                prioritized_missing_extra_titles.add(("EN", cat, title_key))
+        elif status == "extra_pt":
+            title_key = str(row.get("pt_title") or "").strip().lower()
+            if title_key:
+                prioritized_missing_extra_titles.add(("PT", cat, title_key))
+
     all_en_inventory = (
         en_pages
         + load_syllabus(en_snapshot, include_untagged=True)
@@ -2131,6 +2157,10 @@ def compare_snapshots(
     ):
         for item in inventory:
             if item.translation_id:
+                continue
+            if item.file_id and (lang_label, item.kind, item.file_id) in prioritized_missing_extra_ids:
+                continue
+            if (lang_label, item.kind, (item.title or "").strip().lower()) in prioritized_missing_extra_titles:
                 continue
             items_without_translation_id.append(
                 {
@@ -2284,6 +2314,55 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         }
         for f in actionable[:max_highlights]
     ]
+    cat_aliases = {
+        "pages": "page",
+        "assignments": "assignment",
+        "discussions": "discussion",
+        "quizzes": "quiz",
+        "question_banks": "question_bank",
+        "rubrics": "rubric",
+    }
+    prioritized_keys = set()
+    for row in report.page_rows:
+        status = str(row.get("status") or "")
+        cat = cat_aliases.get(str(row.get("category") or "page").strip().lower(), str(row.get("category") or "page").strip().lower())
+        if status == "missing_pt":
+            t = str(row.get("en_title") or "").strip().lower()
+            if t:
+                prioritized_keys.add(("EN", cat, t))
+        elif status == "extra_pt":
+            t = str(row.get("pt_title") or "").strip().lower()
+            if t:
+                prioritized_keys.add(("PT", cat, t))
+    for item in highlights:
+        msg_low = str(item.get("message") or "").lower()
+        if "missing a translationid" in msg_low:
+            continue
+        raw_cat = str(item.get("category") or "page").strip().lower()
+        cat = cat_aliases.get(raw_cat, raw_cat)
+        en_t = str(item.get("en_title") or "").strip()
+        pt_t = str(item.get("pt_title") or "").strip()
+        if (en_t and not pt_t) or "missing in pt" in msg_low or "unmatched in pt" in msg_low:
+            if en_t:
+                prioritized_keys.add(("EN", cat, en_t.lower()))
+        elif (pt_t and not en_t) or "no en counterpart" in msg_low or "no en match" in msg_low or "unmatched to en" in msg_low:
+            if pt_t:
+                prioritized_keys.add(("PT", cat, pt_t.lower()))
+
+    filtered_no_tid = [
+        item
+        for item in report.items_without_translation_id
+        if (
+            str(item.get("language") or "EN").upper(),
+            cat_aliases.get(str(item.get("category") or "page").strip().lower(), str(item.get("category") or "page").strip().lower()),
+            str(item.get("title") or "").strip().lower(),
+        )
+        not in prioritized_keys
+    ]
+    compact_stats = dict(report.stats)
+    if "items_without_translation_id" in compact_stats or filtered_no_tid:
+        compact_stats["items_without_translation_id"] = len(filtered_no_tid)
+
     return {
         "en_code": report.en_code,
         "pt_code": report.pt_code,
@@ -2291,11 +2370,11 @@ def parity_report_to_compact(report: ParityReport, max_highlights: int = 20) -> 
         "pt_snapshot": report.pt_snapshot,
         "matching_mode": report.matching_mode,
         "ai_qa_enabled": report.ai_qa_enabled,
-        "stats": dict(report.stats),
+        "stats": compact_stats,
         "highlights": highlights,
         "highlights_omitted": max(0, len(actionable) - len(highlights)),
         "page_rows": list(report.page_rows),
-        "items_without_translation_id": list(report.items_without_translation_id),
+        "items_without_translation_id": filtered_no_tid,
     }
 
 
