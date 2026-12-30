@@ -806,7 +806,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
         return candidate;
     }
 
-    function buildWorksheetParts(headers, rows) {
+    function buildWorksheetParts(headers, rows, tabColor) {
         const colWidths = headers.map(h => Math.max(12, String(h || '').length + 3));
         const allRows = [headers].concat(rows);
         allRows.forEach(r => {
@@ -843,9 +843,15 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             ? '<hyperlinks>' + hyperlinks.map(h => `<hyperlink ref="${h.ref}" r:id="${h.rId}"/>`).join('') + '</hyperlinks>'
             : '';
 
+        const cleanTabColor = String(tabColor || '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
+        const sheetPrXml = (cleanTabColor.length === 8 || cleanTabColor.length === 6)
+            ? `<sheetPr><tabColor rgb="${cleanTabColor.length === 6 ? 'FF' + cleanTabColor : cleanTabColor}"/></sheetPr>`
+            : '';
+
         const sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
             + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            + sheetPrXml
             + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
             + colsXml
             + `<sheetData>${sheetRowsXml}</sheetData>`
@@ -950,7 +956,8 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             id: idx + 1,
             name: sanitizeSheetName(s.name, usedNames),
             headers: s.headers,
-            rows: s.rows
+            rows: s.rows,
+            tabColor: s.tabColor || ''
         }));
 
         const contentTypeOverrides = namedSheets.map(s =>
@@ -1019,7 +1026,7 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
             { name: 'xl/styles.xml', content: stylesXml }
         ];
         namedSheets.forEach(s => {
-            const parts = buildWorksheetParts(s.headers, s.rows);
+            const parts = buildWorksheetParts(s.headers, s.rows, s.tabColor);
             files.push({
                 name: `xl/worksheets/sheet${s.id}.xml`,
                 content: parts.sheetXml
@@ -1045,24 +1052,6 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
 
         const parts = partitionCourseItems(cdata);
 
-        const diffHeaders = [
-            'Category', 'English Title', 'Portuguese Title',
-            'EN URL', 'PT URL', 'Location', 'English (Canon)',
-            'Portuguese (Translated)', 'Discrepancy Type', 'Description'
-        ];
-        const diffMapper = d => [
-            categoryLabel(d.category),
-            d.en_title || '',
-            d.pt_title || '',
-            d.en_url || '',
-            d.pt_url || '',
-            d.location || '',
-            d.english || '',
-            d.portuguese || '',
-            d.discrepancy_type || 'Different Content',
-            d.description || d.detail || ''
-        ];
-
         const actionHeaders = [
             'Source Section', 'Action', 'Category', 'English Title', 'Portuguese Title',
             'EN URL', 'PT URL', 'Location', 'English (Canon)',
@@ -1085,47 +1074,10 @@ PARITY_CLIENT_JS_TEMPLATE = r"""
 
         const sheets = [
             {
-                name: 'Missing in Portuguese',
-                headers: ['Category', 'English Title', 'EN URL', 'Detail'],
-                rows: parts.openMissing.map(r => [
-                    categoryLabel(r.category), r.en_title || '', r.en_url || '', r.detail || ''
-                ])
-            },
-            {
-                name: 'Extra in Portuguese',
-                headers: ['Category', 'Portuguese Title', 'PT URL', 'Detail'],
-                rows: parts.openExtra.map(r => [
-                    categoryLabel(r.category), r.pt_title || '', r.pt_url || '', r.detail || ''
-                ])
-            },
-            {
-                name: 'Different Content',
-                headers: diffHeaders,
-                rows: parts.openDiff.map(diffMapper)
-            },
-            {
-                name: 'Without Translation ID',
-                headers: ['Language', 'Category', 'Title', 'Canvas URL'],
-                rows: (cdata.no_tid_items || []).map(r => [
-                    r.language || '', categoryLabel(r.category), r.title || '', r.url || ''
-                ])
-            },
-            {
                 name: 'Actions',
+                tabColor: 'FF16A34A',
                 headers: actionHeaders,
                 rows: parts.actionItems.map(actionMapper)
-            },
-            {
-                name: 'Intentional Differences',
-                headers: actionHeaders,
-                rows: parts.intentionalItems.map(actionMapper)
-            },
-            {
-                name: 'Aligned',
-                headers: ['Category', 'English Title', 'Portuguese Title', 'EN URL', 'PT URL', 'Detail'],
-                rows: (cdata.aligned_items || []).map(r => [
-                    categoryLabel(r.category), r.en_title || '', r.pt_title || '', r.en_url || '', r.pt_url || '', r.detail || 'Aligned'
-                ])
             }
         ];
 

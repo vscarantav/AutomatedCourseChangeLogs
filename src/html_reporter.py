@@ -2708,7 +2708,7 @@ def generate_parity_html_report(
                     </div>
                 </div>
                 <div class="course-header-meta">
-                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Language Parity Audit to Excel (.xlsx)">Export Excel</button>
+                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Actions to Excel (.xlsx)">Export Actions in Excel</button>
                     <span class="parity-badge {badge_cls}">{badge_label}</span>
                     <span class="icon">&#9660;</span>
                 </div>
@@ -4635,7 +4635,7 @@ def generate_standalone_parity_html_report(
                     </div>
                 </div>
                 <div class="course-header-meta">
-                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Language Parity Audit to Excel (.xlsx)">Export Excel</button>
+                    <button type="button" class="parity-excel-btn" onclick="exportParityCourseExcel(event, {en_code_js})" title="Export {en_code} Actions to Excel (.xlsx)">Export Actions in Excel</button>
                     <span class="parity-badge {badge_cls}">{badge_label}</span>
                     <span class="icon">{icon_entity}</span>
                 </div>

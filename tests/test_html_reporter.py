@@ -840,9 +840,10 @@ class HtmlReporterTests(unittest.TestCase):
         self.assertIn("Remove from English", missing_sec)
         self.assertIn("Intentional difference, keep as is", missing_sec)
 
-        # Course header badge shows 2 active gaps (excluding intentional item) and has Export Excel button
+        # Course header badge shows 2 active gaps (excluding intentional item) and has Export Actions in Excel button
         self.assertIn('data-parity-gaps="2"', parity_tab)
         self.assertIn("exportParityCourseExcel(event, &quot;COMM150&quot;)", parity_tab)
+        self.assertIn(">Export Actions in Excel</button>", parity_tab)
 
         # Course-level Congratulations banner and minimalistic modal
         self.assertIn("Congratulations! This week this course had", parity_tab)
@@ -1103,8 +1104,15 @@ class HtmlReporterTests(unittest.TestCase):
         # Total gaps = 1 missing + 1 extra + 1 diff + 1 no_tid + 3 actions = 7 (2 intentional excluded)
         self.assertIn('data-parity-gaps="7"', parity_tab)
 
-        # Excel exporter includes Actions tab
-        self.assertIn("name: 'Actions'", report)
+        # Excel exporter exports only the green Actions tab
+        excel_fn = report.split("function exportParityCourseExcel", 1)[1].split("window.setParityAction", 1)[0]
+        self.assertIn("name: 'Actions',\n                tabColor: 'FF16A34A'", excel_fn)
+        self.assertNotIn("name: 'Missing in Portuguese'", excel_fn)
+        self.assertNotIn("name: 'Extra in Portuguese'", excel_fn)
+        self.assertNotIn("name: 'Different Content'", excel_fn)
+        self.assertNotIn("name: 'Intentional Differences'", excel_fn)
+        self.assertNotIn("name: 'Without Translation ID'", excel_fn)
+        self.assertNotIn("name: 'Aligned'", excel_fn)
         self.assertIn("window.setParityAction = setParityAction;", report)
 
 
