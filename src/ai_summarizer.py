@@ -221,7 +221,7 @@ def html_to_qa_document(
             src = _normalize_url_for_qa(child.get("src", ""))
             return f"[Embed: {src}]" if src else "[Embed]"
         if name == "br":
-            return " / "
+            return " "
         return _inline_text(child)
 
     def _inline_text(node) -> str:

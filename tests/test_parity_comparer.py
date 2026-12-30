@@ -854,6 +854,45 @@ class ParityComparerTests(unittest.TestCase):
             self.assertEqual(no_tid_pairs, {("EN", "Shared EN"), ("PT", "Shared PT")})
             self.assertEqual(compact["stats"]["items_without_translation_id"], 2)
 
+    def test_html_to_qa_document_does_not_turn_br_tags_into_slashes(self):
+        from ai_summarizer import html_to_qa_document
+
+        doc = html_to_qa_document(
+            "<ol><li>Inclua o seguinte nesta postagem.<br><ol><li>Subitem A</li></ol></li>"
+            "<li>Primeira frase.<br>Segunda frase.</li></ol>",
+            title="S01 Discussão: Quebra-gelo",
+        )
+        self.assertIn("1. Inclua o seguinte nesta postagem.", doc)
+        self.assertIn("2. Primeira frase. Segunda frase.", doc)
+        self.assertNotIn(" /", doc)
+        self.assertNotIn("/ ", doc)
+
+    def test_build_canvas_item_url_disambiguates_duplicate_titles_by_translation_id_and_slug(self):
+        from parity_comparer import build_canvas_item_url
+
+        api_map = {
+            "discussion": {
+                "tid:ECON100-DI-001": "https://byupw.instructure.com/courses/24747/discussion_topics/426874",
+                "untagged:s01 discussao quebra gelo": "https://byupw.instructure.com/courses/24747/discussion_topics/243799",
+                "s01 discussao quebra gelo": "https://byupw.instructure.com/courses/24747/discussion_topics/426874",
+            },
+            "page": {
+                "slug:s01-vocabulario-2": "https://byupw.instructure.com/courses/24747/pages/s01-vocabulario-2",
+                "slug:s01-vocabulario": "https://byupw.instructure.com/courses/24747/pages/s01-vocabulario",
+                "s01 vocabulario": "https://byupw.instructure.com/courses/24747/pages/s01-vocabulario-2",
+            },
+        }
+        tagged_disc = ResourceItem("discussion", "S01 Discussão: Quebra-gelo", "", translation_id="ECON100-DI-001")
+        untagged_disc = ResourceItem("discussion", "S01 Discussão: Quebra-gelo", "", translation_id="")
+        tagged_page = ResourceItem("page", "S01 Vocabulário", "", file_id="s01-vocabulario-2", translation_id="ECON100-PG-007")
+        untagged_page = ResourceItem("page", "S01 Vocabulário", "", file_id="s01-vocabulario", translation_id="")
+
+        base = "https://byupw.instructure.com/courses/24747"
+        self.assertEqual(build_canvas_item_url(base, tagged_disc, api_map), f"{base}/discussion_topics/426874")
+        self.assertEqual(build_canvas_item_url(base, untagged_disc, api_map), f"{base}/discussion_topics/243799")
+        self.assertEqual(build_canvas_item_url(base, tagged_page, api_map), f"{base}/pages/s01-vocabulario-2")
+        self.assertEqual(build_canvas_item_url(base, untagged_page, api_map), f"{base}/pages/s01-vocabulario")
+
 
 if __name__ == "__main__":
     unittest.main()

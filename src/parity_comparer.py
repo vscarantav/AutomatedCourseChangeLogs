@@ -1041,13 +1041,13 @@ def _fetch_canvas_item_urls(course_url: str) -> dict:
     headers = {"Authorization": f"Bearer {api_key}"}
     url_map = {"page": {}, "assignment": {}, "discussion": {}, "quiz": {}, "rubric": {}}
     endpoints = [
-        ("page", f"{host}/api/v1/courses/{course_id}/pages?per_page=100", "title"),
-        ("assignment", f"{host}/api/v1/courses/{course_id}/assignments?per_page=100", "name"),
-        ("discussion", f"{host}/api/v1/courses/{course_id}/discussion_topics?per_page=100", "title"),
-        ("quiz", f"{host}/api/v1/courses/{course_id}/quizzes?per_page=100", "title"),
-        ("rubric", f"{host}/api/v1/courses/{course_id}/rubrics?per_page=100", "title"),
+        ("page", f"{host}/api/v1/courses/{course_id}/pages?per_page=100", "title", "body"),
+        ("assignment", f"{host}/api/v1/courses/{course_id}/assignments?per_page=100", "name", "description"),
+        ("discussion", f"{host}/api/v1/courses/{course_id}/discussion_topics?per_page=100", "title", "message"),
+        ("quiz", f"{host}/api/v1/courses/{course_id}/quizzes?per_page=100", "title", "description"),
+        ("rubric", f"{host}/api/v1/courses/{course_id}/rubrics?per_page=100", "title", ""),
     ]
-    for kind, endpoint, title_field in endpoints:
+    for kind, endpoint, title_field, body_field in endpoints:
         try:
             resp = requests.get(endpoint, headers=headers, timeout=10)
             if resp.status_code != 200:
@@ -1064,12 +1064,28 @@ def _fetch_canvas_item_urls(course_url: str) -> dict:
                     html_url = f"{base_url}/pages/{entry['url']}"
                 elif not html_url and kind == "rubric" and entry.get("id"):
                     html_url = f"{base_url}/rubrics/{entry['id']}"
-                if t and html_url:
-                    url_map[kind][normalize_text(t)] = html_url
+                if not html_url:
+                    continue
+                if kind == "page" and entry.get("url"):
+                    url_map["page"][f"slug:{str(entry['url']).strip()}"] = html_url
+                body_text = str(entry.get(body_field) or "") if body_field else ""
+                tid = ""
+                if body_text:
+                    tid = _body_translation_id(body_text) or extract_translation_id(body_text)
+                if not tid and t:
+                    tid = extract_translation_id(t)
+                if tid:
+                    url_map[kind][f"tid:{tid}"] = html_url
+                if t:
+                    norm_t = normalize_text(t)
+                    if norm_t:
+                        if not tid:
+                            url_map[kind].setdefault(f"untagged:{norm_t}", html_url)
+                        # Prefer tagged entry or first entry so an untagged duplicate
+                        # never overwrites a tagged item with the same title.
+                        if tid or norm_t not in url_map[kind]:
+                            url_map[kind][norm_t] = html_url
                     if kind == "rubric":
-                        tid = extract_translation_id(t)
-                        if tid:
-                            url_map[kind][f"tid:{tid}"] = html_url
                         clean_t = re.sub(
                             r"\s*[—–-]?\s*TranslationID\s*:\s*[A-Za-z0-9][A-Za-z0-9\-_]*",
                             "",
@@ -1077,7 +1093,9 @@ def _fetch_canvas_item_urls(course_url: str) -> dict:
                             flags=re.I,
                         ).strip()
                         if clean_t:
-                            url_map[kind][normalize_text(clean_t)] = html_url
+                            norm_clean = normalize_text(clean_t)
+                            if norm_clean and (tid or norm_clean not in url_map[kind]):
+                                url_map[kind][norm_clean] = html_url
         except Exception:
             continue
     return url_map
@@ -1091,16 +1109,31 @@ def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url
 
     kind = (item.kind or "").lower()
     if kind == "page":
-        if api_url_map:
-            exact = (api_url_map.get("page") or {}).get(normalize_text(item.title))
-            if exact:
-                return exact
-        return f"{base_url}/pages/{item.file_id}" if item.file_id else f"{base_url}/pages"
+        page_map = (api_url_map or {}).get("page") or {}
+        if item.file_id and f"slug:{item.file_id}" in page_map:
+            return page_map[f"slug:{item.file_id}"]
+        if item.translation_id and f"tid:{item.translation_id}" in page_map:
+            return page_map[f"tid:{item.translation_id}"]
+        if item.file_id:
+            return f"{base_url}/pages/{item.file_id}"
+        norm_t = normalize_text(item.title)
+        exact = page_map.get(f"untagged:{norm_t}") or page_map.get(norm_t)
+        if exact:
+            return exact
+        return f"{base_url}/pages"
     if kind == "syllabus":
         return f"{base_url}/assignments/syllabus"
     if kind in {"assignment", "discussion", "quiz"}:
         if api_url_map:
-            exact = (api_url_map.get(kind) or {}).get(normalize_text(item.title))
+            kind_map = api_url_map.get(kind) or {}
+            norm_t = normalize_text(item.title)
+            exact = None
+            if item.translation_id and f"tid:{item.translation_id}" in kind_map:
+                exact = kind_map[f"tid:{item.translation_id}"]
+            elif not item.translation_id and f"untagged:{norm_t}" in kind_map:
+                exact = kind_map[f"untagged:{norm_t}"]
+            else:
+                exact = kind_map.get(norm_t)
             if exact:
                 if (
                     kind == "assignment"
@@ -1120,9 +1153,12 @@ def build_canvas_item_url(course_url: str, item: Optional[ResourceItem], api_url
     if kind == "rubric":
         if api_url_map:
             rubric_map = api_url_map.get("rubric") or {}
+            norm_t = normalize_text(item.title)
             if item.translation_id and f"tid:{item.translation_id}" in rubric_map:
                 return rubric_map[f"tid:{item.translation_id}"]
-            exact = rubric_map.get(normalize_text(item.title))
+            if not item.translation_id and f"untagged:{norm_t}" in rubric_map:
+                return rubric_map[f"untagged:{norm_t}"]
+            exact = rubric_map.get(norm_t)
             if exact:
                 return exact
         return f"{base_url}/rubrics"

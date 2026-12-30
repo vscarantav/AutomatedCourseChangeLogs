@@ -36073,22 +36073,8 @@
     },
     "ECON100|discussion|tid:ECON100-DI-001": {
       "content_hash": "dca16c5857b788c6e4cb849b4e560cac8ae360b6af58c05ee4289305dbc5d6e1",
-      "summary": "The Portuguese translation generally conveys the content of the canon, but it includes stray slash characters in the instructions list and alters the phrasing and link text for the Rubric Basics reference in the closing paragraph.",
+      "summary": "1 localization discrepancy(ies) found.",
       "discrepancies": [
-        {
-          "location": "Instructions > Initial Post: Due Midweek, Item 1",
-          "english": "1. Include the following in this post: (Note: You should have at least three pictures posted. You must be in one picture, but you can be in all three.)",
-          "portuguese": "1. Inclua o seguinte nesta postagem. Você deve postar pelo menos três fotos. Você deve aparecer em uma das fotos, mas pode aparecer nas três. /",
-          "discrepancy_type": "Extra",
-          "description": "A stray forward slash ('/') appears at the end of the sentence."
-        },
-        {
-          "location": "Instructions > Initial Post: Due Midweek, Item 2",
-          "english": "2. Include the following in the initial post:",
-          "portuguese": "2. Inclua o seguinte na postagem inicial: /",
-          "discrepancy_type": "Extra",
-          "description": "A stray forward slash ('/') appears at the end of the line."
-        },
         {
           "location": "Final paragraph",
           "english": "This assignment is evaluated using a rubric (see[Rubric Basics]([Localized Document Link])).",
@@ -36169,16 +36155,8 @@
     },
     "ECON100|quiz|tid:ECON100-QZ-003": {
       "content_hash": "89b7c8482bd9ec73cd2f6a82ae9e83509d4ab9e4590e0c5a5ae25f27f42448ab",
-      "summary": "The Portuguese translation generally follows the English canon, but contains an extraneous trailing slash character in the instructions.",
-      "discrepancies": [
-        {
-          "location": "Conditions, List Item 2",
-          "english": "Complete this quiz.",
-          "portuguese": "Complete este questionário. /",
-          "discrepancy_type": "Extra",
-          "description": "An extraneous forward slash ('/') appears at the end of the sentence."
-        }
-      ],
+      "summary": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
+      "discrepancies": [],
       "updated_at": "2026-12-28"
     },
     "ECON100|quiz|tid:ECON100-QZ-004": {
@@ -38515,16 +38493,8 @@
     },
     "GS170|assignment|tid:GS170-AS-006": {
       "content_hash": "28c4abdcbc846fc516dc342f66576026866a82d90987fad6fec9685becdfac18",
-      "summary": "The Portuguese translation generally aligns with the English canon, but contains an extraneous forward slash symbol in the Purpose bullet point.",
-      "discrepancies": [
-        {
-          "location": "Overview list item 1 (Purpose / Objetivo)",
-          "english": "Now it is time to review it and tailor it to a specific job opening. If you no longer have that résumé, you can update the most recent one you created.",
-          "portuguese": "Agora é hora de revisá-lo e adaptá-lo para uma vaga específica. / Se você não tiver mais esse currículo, pode atualizar o mais recente que você criou.",
-          "discrepancy_type": "Extra",
-          "description": "An extraneous forward slash ('/') was inserted between the two sentences in the Portuguese version."
-        }
-      ],
+      "summary": "Comparison complete: The Portuguese translation perfectly matches the English canon.",
+      "discrepancies": [],
       "updated_at": "2026-12-28"
     },
     "GS170|assignment|tid:GS170-AS-003": {
@@ -38729,9 +38699,9 @@
         {
           "location": "Conditions list",
           "english": "1. Read Chapter 6: Launching Your Search from yourtextbook.\n2. Complete this quiz based on the chapter.\n  - This is an individual exercise. You can use your textbook. You may not use other resources such as friends, Google, or a generative AI.",
-          "portuguese": "1. Leia o Capítulo 6, do livro didático GS 170. / 2. Responda a este questionário com base no capítulo. / Este é um exercício individual. Você pode usar seu livro didático. Não é permitido utilizar outros recursos, como amigos, Google ou inteligência artificial generativa.",
+          "portuguese": "1. Leia o Capítulo 6, do livro didático GS 170.\n2. Responda a este questionário com base no capítulo.\nEste é um exercício individual. Você pode usar seu livro didático. Não é permitido utilizar outros recursos, como amigos, Google ou inteligência artificial generativa.",
           "discrepancy_type": "Different Content",
-          "description": "The list structure (numbered items with an indented sub-bullet) was flattened into a single line separated by forward slashes."
+          "description": "The list structure (numbered items with an indented sub-bullet) was flattened into a single paragraph separated by line breaks."
         }
       ],
       "updated_at": "2026-12-28"
@@ -41624,5 +41594,6 @@
       "updated_at": "2026-12-28"
     }
   },
-  "intentional": {}
+  "intentional": {},
+  "actions": {}
 }
