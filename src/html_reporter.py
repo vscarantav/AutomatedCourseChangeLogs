@@ -4345,71 +4345,6 @@ def generate_term_html_report(
         color: #99f6e4;
         text-decoration: underline;
     }
-    .term-regen-modal-backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 400;
-        background: rgba(15, 23, 42, 0.6);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 20px;
-    }
-    .term-regen-modal-backdrop.is-open {
-        display: flex;
-    }
-    .term-regen-modal {
-        width: 100%;
-        max-width: 620px;
-        background: var(--audit-paper);
-        color: var(--audit-ink);
-        border-radius: 14px;
-        padding: 22px 24px;
-        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
-        border: 1px solid var(--audit-border);
-    }
-    .term-regen-modal h3 {
-        margin: 0 0 8px;
-        color: var(--audit-navy);
-        font-size: 1.1rem;
-    }
-    .term-regen-modal p {
-        margin: 0 0 12px;
-        font-size: 0.9rem;
-        line-height: 1.5;
-        color: var(--audit-muted);
-    }
-    .term-regen-cmd-box {
-        background: #0f172a;
-        color: #e2e8f0;
-        padding: 12px 14px;
-        border-radius: 8px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.82rem;
-        overflow-x: auto;
-        white-space: pre-wrap;
-        word-break: break-all;
-        margin: 0 0 14px;
-    }
-    .term-regen-modal-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-    }
-    .term-regen-modal-actions button {
-        padding: 8px 16px;
-        border-radius: 8px;
-        border: 1px solid var(--audit-border);
-        background: var(--audit-paper);
-        color: var(--audit-ink);
-        font-weight: 600;
-        cursor: pointer;
-    }
-    .term-regen-modal-actions button.primary {
-        background: var(--audit-teal);
-        border-color: var(--audit-teal);
-        color: #ffffff;
-    }
     """
 
     js = """
@@ -4865,33 +4800,6 @@ def generate_term_html_report(
         }
     }
 
-    function openOfflineRegenModal(filename, cliCommand) {
-        const backdrop = document.getElementById('term-regen-modal-backdrop');
-        const cmdEl = document.getElementById('term-regen-cmd-text');
-        const descEl = document.getElementById('term-regen-modal-desc');
-        if (descEl) {
-            descEl.textContent = `Downloaded "${filename}" with ${selectedInstructorIds.size} selected item(s). Run the command below to regenerate the Instructors View summaries locally, or configure TERM_CURATION_API_URL for one-click GitHub Actions updates.`;
-        }
-        if (cmdEl) cmdEl.textContent = cliCommand;
-        if (backdrop) backdrop.classList.add('is-open');
-    }
-
-    function closeOfflineRegenModal() {
-        const backdrop = document.getElementById('term-regen-modal-backdrop');
-        if (backdrop) backdrop.classList.remove('is-open');
-    }
-
-    function copyOfflineRegenCommand() {
-        const cmdEl = document.getElementById('term-regen-cmd-text');
-        const text = cmdEl ? cmdEl.textContent : '';
-        if (!text) return;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => {
-                setRegenStatus('Command copied to clipboard.', 'success', false);
-            }).catch(() => {});
-        }
-    }
-
     async function pollWorkflowUntilComplete(startedAtIso) {
         const maxAttempts = 30;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -4943,25 +4851,7 @@ def generate_term_html_report(
         const btn = document.getElementById('term-regenerate-btn');
 
         if (!TERM_CURATION_API_URL) {
-            const filename = `term_selections_${TERM_REPORT_KEY}.json`;
-            const payload = JSON.stringify({
-                report_key: TERM_REPORT_KEY,
-                selected_ids: ids,
-                exported_at: new Date().toISOString()
-            }, null, 2);
-            try {
-                const blob = new Blob([payload], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-            } catch (_) {}
-            const cliCmd = `py -3 run.py --regenerate-term-instructors ${TERM_REPORT_KEY} --selections-file "${filename}" --no-push`;
-            openOfflineRegenModal(filename, cliCmd);
+            setRegenStatus('Backend regeneration service is not configured for this report.', 'error', true);
             return;
         }
 
@@ -5106,17 +4996,6 @@ def generate_term_html_report(
                 <span id="term-selected-count" class="term-regen-count">{len(selected_id_set)}</span>
             </button>
             {inst_link_html}
-        </div>
-    </div>
-    <div id="term-regen-modal-backdrop" class="term-regen-modal-backdrop" onclick="if (event.target === this) closeOfflineRegenModal()">
-        <div class="term-regen-modal" role="dialog" aria-modal="true" aria-labelledby="term-regen-modal-title">
-            <h3 id="term-regen-modal-title">Regenerate Instructors View Summaries</h3>
-            <p id="term-regen-modal-desc"></p>
-            <pre id="term-regen-cmd-text" class="term-regen-cmd-box"></pre>
-            <div class="term-regen-modal-actions">
-                <button type="button" onclick="closeOfflineRegenModal()">Close</button>
-                <button type="button" class="primary" onclick="copyOfflineRegenCommand()">Copy Command</button>
-            </div>
         </div>
     </div>"""
 

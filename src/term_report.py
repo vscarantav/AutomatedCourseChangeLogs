@@ -446,6 +446,48 @@ def load_term_report_data(root_dir: str, report_key: str) -> dict:
         return json.load(fh)
 
 
+def rerender_term_institutional_report(root_dir: str, report_key: str) -> str:
+    """Re-render an Institutional View HTML report from its saved data snapshot without re-diffing."""
+    load_dotenv(os.path.join(root_dir, ".env"))
+    stored = load_term_report_data(root_dir, report_key)
+    courses_data = attach_term_item_ids(stored.get("courses_data") or [])
+    report_meta = dict(stored.get("report_meta") or {})
+    institutional_filename = str(
+        stored.get("institutional_filename") or report_meta.get("filename") or f"{report_key}.html"
+    )
+    instructors_filename = str(
+        stored.get("instructors_filename")
+        or os.path.basename(term_instructors_report_path(institutional_filename))
+    )
+    report_meta["filename"] = institutional_filename
+    report_meta["instructors_filename"] = instructors_filename
+    report_meta["report_key"] = report_key
+
+    sidebar_entries = build_term_reports_index(
+        root_dir,
+        current_filename=institutional_filename,
+        current_meta=report_meta,
+    )
+    curation_api_url = os.getenv("TERM_CURATION_API_URL", "").strip()
+    curation_api_token = os.getenv("TERM_CURATION_API_TOKEN", "").strip()
+    initial_selected_ids = [
+        str(x).strip() for x in (stored.get("selected_item_ids") or []) if str(x).strip()
+    ]
+    html_output = generate_term_html_report(
+        courses_data,
+        report_meta,
+        skipped_courses=stored.get("skipped_courses") or [],
+        available_reports=sidebar_entries,
+        view_mode="institutional",
+        curation_api_url=curation_api_url,
+        curation_api_token=curation_api_token,
+        initial_selected_ids=initial_selected_ids,
+    )
+    output_path = os.path.join(root_dir, "reports", institutional_filename)
+    _write_text_atomic(output_path, html_output)
+    return output_path
+
+
 def regenerate_term_instructors_report(
     root_dir: str,
     report_key: str,
