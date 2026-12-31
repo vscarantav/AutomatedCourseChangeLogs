@@ -1,5 +1,6 @@
 """Term Master-vs-Master comparison report runner."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import datetime
 import hashlib
@@ -888,6 +889,7 @@ def run_term_report(
 
     courses_data = []
     skipped_courses = []
+    comparable_jobs = []
 
     for course in selected_courses:
         code = course["course_code"]
@@ -948,24 +950,64 @@ def run_term_report(
             })
             continue
 
-        print(f"  Comparing {code}: {prev_block_id} ({prev_meta.get('snapshot_date') or '?'}) -> {curr_snap_date}")
+        comparable_jobs.append({
+            "index": len(comparable_jobs),
+            "code": code,
+            "language": language,
+            "programs": programs,
+            "course_url": course_url,
+            "prev_snap_dir": str(prev_snap_dir),
+            "curr_snap_dir": str(curr_snap_dir),
+            "prev_date": prev_meta.get("snapshot_date"),
+            "curr_date": curr_snap_date,
+        })
+
+    def _run_course_diff(job: dict) -> dict:
         diff_data = generate_diff_data(
-            str(prev_snap_dir),
-            str(curr_snap_dir),
-            code,
+            job["prev_snap_dir"],
+            job["curr_snap_dir"],
+            job["code"],
             update_streak=False,
-            summary_language=language,
+            summary_language=job["language"],
             summary_timeframe="term",
             ignore_routine_dates=True,
         )
-        diff_data["course_url"] = course_url
-        diff_data["language"] = language
-        diff_data["programs"] = programs
+        diff_data["course_url"] = job["course_url"]
+        diff_data["language"] = job["language"]
+        diff_data["programs"] = job["programs"]
         diff_data["comparison"] = {
-            "previous_date": prev_meta.get("snapshot_date"),
-            "current_date": curr_snap_date,
+            "previous_date": job["prev_date"],
+            "current_date": job["curr_date"],
         }
-        courses_data.append(diff_data)
+        return diff_data
+
+    total_jobs = len(comparable_jobs)
+    max_workers = max(1, min(6, total_jobs))
+    if max_workers <= 1:
+        for job in comparable_jobs:
+            print(
+                f"  Comparing {job['code']}: {prev_block_id} ({job['prev_date'] or '?'}) -> {job['curr_date']}",
+                flush=True,
+            )
+            courses_data.append(_run_course_diff(job))
+    else:
+        ordered_results: List[Optional[dict]] = [None] * total_jobs
+        completed_count = 0
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_job = {
+                executor.submit(_run_course_diff, job): job
+                for job in comparable_jobs
+            }
+            for future in as_completed(future_to_job):
+                job = future_to_job[future]
+                ordered_results[job["index"]] = future.result()
+                completed_count += 1
+                print(
+                    f"  [{completed_count}/{total_jobs}] Compared {job['code']}: "
+                    f"{prev_block_id} ({job['prev_date'] or '?'}) -> {job['curr_date']}",
+                    flush=True,
+                )
+        courses_data = [item for item in ordered_results if item is not None]
 
     attach_term_item_ids(courses_data)
 

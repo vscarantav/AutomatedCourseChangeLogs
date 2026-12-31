@@ -5,7 +5,7 @@ window.TERM_REPORTS_INDEX = [
     "year": 2027,
     "term": 1,
     "filename": "term_report_2027_Term1.html",
-    "available": false,
+    "available": true,
     "is_sample": false
   },
   {

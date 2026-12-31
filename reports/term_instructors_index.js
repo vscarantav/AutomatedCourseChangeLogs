@@ -5,7 +5,7 @@ window.TERM_INSTRUCTORS_INDEX = [
     "year": 2027,
     "term": 1,
     "filename": "term_report_2027_Term1_instructors.html",
-    "available": false,
+    "available": true,
     "is_sample": false
   },
   {

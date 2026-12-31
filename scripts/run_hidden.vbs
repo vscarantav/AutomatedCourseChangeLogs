@@ -17,7 +17,12 @@ command = "py.exe -3 " & Chr(34) & fileSystem.BuildPath(projectDirectory, "run.p
 
 ' Run the Term Master-vs-Master report on the first login during Week 1 of any block
 ' (even if Monday was missed). Outside Week 1 or once generated, this exits immediately.
+' Skip Week 1 of 2027 Block 1 (2027-01-04..2027-01-10) since it was generated early;
+' resume automatically as planned for 2027 Block 2 onward.
 Sub RunTermReportIfDue()
+    If Date >= DateSerial(2027, 1, 4) And Date <= DateSerial(2027, 1, 10) Then
+        Exit Sub
+    End If
     shell.Run command & " --term-report-if-due", 0, True
 End Sub
 

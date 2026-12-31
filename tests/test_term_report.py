@@ -868,7 +868,7 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
                     day=datetime.date(2026, 12, 7),
                 )
 
-            self.assertEqual(langs_seen, ["English", "Portuguese"])
+            self.assertEqual(sorted(langs_seen), ["English", "Portuguese"])
 
     def test_institutional_and_instructors_split_and_regeneration(self):
         with tempfile.TemporaryDirectory() as tmp:

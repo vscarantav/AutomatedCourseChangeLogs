@@ -563,13 +563,29 @@ def audit_page_localization_parity(
 
 
 def _generate_content(api_key: str, prompt: str) -> str:
-    """Generate text with the supported Google Gen AI SDK."""
+    """Generate text with the supported Google Gen AI SDK, retrying transient rate limits."""
+    import time
+
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-    )
-    return (response.text or "").strip()
+    backoffs = (2, 5, 10)
+    last_exc = None
+    for attempt in range(len(backoffs) + 1):
+        try:
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+            )
+            return (response.text or "").strip()
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            is_retryable = any(
+                tok in msg for tok in ("429", "503", "resource_exhausted", "unavailable", "rate", "quota", "timeout")
+            )
+            if not is_retryable or attempt >= len(backoffs):
+                raise
+            time.sleep(backoffs[attempt])
+    raise last_exc
 
 def _summary_language_instruction(summary_language: str) -> str:
     """Return an explicit output-language instruction when Portuguese summaries are requested."""

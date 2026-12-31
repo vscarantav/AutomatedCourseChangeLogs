@@ -18,6 +18,9 @@ if scripts_path not in sys.path:
 from course_links import available_courses, pending_issue, read_catalog, read_queue, scan_courses
 
 
+SKIPPED_SCHEDULED_TERM_BLOCKS = frozenset({"2027_Term1"})
+
+
 def acquire_process_lock(lock_file_path):
     """
     Acquires an exclusive OS-level file lock using msvcrt (Windows).
@@ -80,6 +83,8 @@ if __name__ == '__main__':
                        help="Regenerate the Instructors View Term report and summaries from selected items.")
     parser.add_argument("--selections-file", metavar="PATH",
                         help="Optional JSON file containing selected_ids for --regenerate-term-instructors.")
+    parser.add_argument("--block", metavar="BLOCK",
+                        help="Official scheduled block ID to generate for --term-report (e.g. 2027_Term1).")
     parser.add_argument("--prev-block", metavar="BLOCK",
                         help="Previous block ID in block_history/ to compare against (e.g. 2026_Term6).")
     parser.add_argument("--sample", type=int, metavar="N",
@@ -94,6 +99,8 @@ if __name__ == '__main__':
         from term_schedule import active_block_for_week1
         due_block = active_block_for_week1()
         if due_block is None:
+            sys.exit(0)
+        if due_block.block_id in SKIPPED_SCHEDULED_TERM_BLOCKS and not args.force:
             sys.exit(0)
         due_report = os.path.join(root_dir, "reports", f"term_report_{due_block.block_id}.html")
         if os.path.exists(due_report) and not args.force:
@@ -171,8 +178,16 @@ if __name__ == '__main__':
             sys.exit(0)
         try:
             from term_report import run_term_report
+            target_block = None
+            if args.block:
+                from term_schedule import get_block, parse_block_id
+                yr, tm = parse_block_id(args.block)
+                target_block = get_block(yr, tm)
+                if target_block is None:
+                    parser.error(f"Block '{args.block}' is not in the scheduled 2027-2029 block calendar.")
             run_term_report(
                 root_dir,
+                block=target_block,
                 prev_block=args.prev_block,
                 courses=selected_rows,
                 sample_size=args.sample,
@@ -221,7 +236,7 @@ if __name__ == '__main__':
         print("To force a re-run, run: python run.py --force")
         from term_report import is_term_report_due, run_term_report
         due_block = is_term_report_due(root_dir)
-        if due_block is not None:
+        if due_block is not None and due_block.block_id not in SKIPPED_SCHEDULED_TERM_BLOCKS:
             term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
             if term_lock is not None:
                 try:
@@ -277,7 +292,7 @@ if __name__ == '__main__':
         )
         from term_report import is_term_report_due, run_term_report
         due_block = is_term_report_due(root_dir)
-        if due_block is not None:
+        if due_block is not None and due_block.block_id not in SKIPPED_SCHEDULED_TERM_BLOCKS:
             print(f"\nWeek 1 of {due_block.display_label} detected; generating Term Master-vs-Master report...")
             term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
             if term_lock is not None:
