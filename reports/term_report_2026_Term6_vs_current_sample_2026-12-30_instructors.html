@@ -2643,71 +2643,6 @@ body.is-embedded .container {
         color: #99f6e4;
         text-decoration: underline;
     }
-    .term-regen-modal-backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 400;
-        background: rgba(15, 23, 42, 0.6);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 20px;
-    }
-    .term-regen-modal-backdrop.is-open {
-        display: flex;
-    }
-    .term-regen-modal {
-        width: 100%;
-        max-width: 620px;
-        background: var(--audit-paper);
-        color: var(--audit-ink);
-        border-radius: 14px;
-        padding: 22px 24px;
-        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
-        border: 1px solid var(--audit-border);
-    }
-    .term-regen-modal h3 {
-        margin: 0 0 8px;
-        color: var(--audit-navy);
-        font-size: 1.1rem;
-    }
-    .term-regen-modal p {
-        margin: 0 0 12px;
-        font-size: 0.9rem;
-        line-height: 1.5;
-        color: var(--audit-muted);
-    }
-    .term-regen-cmd-box {
-        background: #0f172a;
-        color: #e2e8f0;
-        padding: 12px 14px;
-        border-radius: 8px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.82rem;
-        overflow-x: auto;
-        white-space: pre-wrap;
-        word-break: break-all;
-        margin: 0 0 14px;
-    }
-    .term-regen-modal-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-    }
-    .term-regen-modal-actions button {
-        padding: 8px 16px;
-        border-radius: 8px;
-        border: 1px solid var(--audit-border);
-        background: var(--audit-paper);
-        color: var(--audit-ink);
-        font-weight: 600;
-        cursor: pointer;
-    }
-    .term-regen-modal-actions button.primary {
-        background: var(--audit-teal);
-        border-color: var(--audit-teal);
-        color: #ffffff;
-    }
     </style>
 </head>
 <body>
@@ -2731,8 +2666,8 @@ body.is-embedded .container {
                 </div>
             </div>
             <div class="nav-stats" aria-label="Term report summary metrics">
-                <div class="nav-stat"><strong id="metric-changed">0</strong><span id="ui-stat-changed-label">Courses w/ Changes</span></div>
-                <div class="nav-stat"><strong id="metric-modified">0</strong><span id="ui-stat-modified-label">Total Items Modified</span></div>
+                <div class="nav-stat"><strong id="metric-changed">2</strong><span id="ui-stat-changed-label">Courses w/ Changes</span></div>
+                <div class="nav-stat"><strong id="metric-modified">12</strong><span id="ui-stat-modified-label">Total Items Modified</span></div>
             </div>
             <div class="nav-actions">
                 <div class="term-filter-bar">
@@ -2743,12 +2678,12 @@ body.is-embedded .container {
                     </div>
                     <select id="programFilter" aria-label="Select Program" onchange="applyTermFilters()">
                         <option value="all">Select Program</option>
-                        <option value="Applied Business Management">Applied Business Management</option><option value="Software Development">Software Development</option><option value="Applied Health">Applied Health</option><option value="Family and Human Services">Family and Human Services</option><option value="Family History">Family History</option><option value="Graphic Design">Graphic Design</option><option value="TEFL">TEFL</option><option value="General Education">General Education</option>
+                        <option value="Family and Human Services">Family and Human Services</option><option value="General Education">General Education</option>
                     </select>
                     <div class="term-course-search-wrap">
                         <input id="courseFilterInput" type="search" list="courseFilterList" placeholder="Select Courses" aria-label="Select Courses" oninput="applyTermFilters()" onchange="applyTermFilters()">
                         <button id="courseFilterClear" type="button" aria-label="Clear course filter" title="Clear course filter" onclick="clearCourseFilter()">&times;</button>
-                        <datalist id="courseFilterList"></datalist>
+                        <datalist id="courseFilterList"><option value="FAML320/220"></option><option value="FCS160"></option></datalist>
                     </div>
                 </div>
             </div>
@@ -2768,10 +2703,238 @@ body.is-embedded .container {
         </aside>
         <main class="term-main">
             <div id="dashboard" class="tab-content active">
-                <h2 id="ui-changes-heading" class="course-changes-heading">Course Changes</h2><div id='term-empty-insights' class='term-empty-state' style='display: block;'>No course updates have been selected for the Instructors View yet.</div>
+                <h2 id="ui-changes-heading" class="course-changes-heading">Course Changes</h2>
+        <div class="course-insight" data-course="FAML320/220" data-language="English" data-programs="Family and Human Services" onclick='openCourse("FAML320/220")'>
+            <div style="margin-top: 0; color: var(--accent); width: 80%; font-size: 1.17rem; font-weight: 600;"><div class='course-context'><div class='course-title-row'><a class='course-live-link' href='https://byupw.instructure.com/courses/305' target='_blank' rel='noopener noreferrer' onclick='event.stopPropagation()' title='Open live course in Canvas'>FAML320/220 <span aria-hidden='true'>&#8599;</span></a></div></div></div>
+            <span class="term-insight-badges"><span class='impact-badge' style='background: #4caf5022; color: #4caf50; border: 1px solid #4caf50;'>Impact: Low</span></span>
+            <p style="margin-bottom: 0; line-height: 1.6;">Updated wording in the Sabbath and Week 5 Application rubrics and added an Instructor Dashboard link to an unpublished module this block.</p>
+        </div>
+        
+        <div class="course-insight" data-course="FCS160" data-language="English" data-programs="General Education" onclick='openCourse("FCS160")'>
+            <div style="margin-top: 0; color: var(--accent); width: 80%; font-size: 1.17rem; font-weight: 600;"><div class='course-context'><div class='course-title-row'><a class='course-live-link' href='https://byupw.instructure.com/courses/359' target='_blank' rel='noopener noreferrer' onclick='event.stopPropagation()' title='Open live course in Canvas'>FCS160 <span aria-hidden='true'>&#8599;</span></a></div></div></div>
+            <span class="term-insight-badges"><span class='impact-badge' style='background: #ffb74d22; color: #ffb74d; border: 1px solid #ffb74d;'>Impact: Medium</span></span>
+            <p style="margin-bottom: 0; line-height: 1.6;">Time limits were removed from multiple Weeks 2–6 quizzes this block, "W01 Activity: Personal Mission Statement" was renamed to a video, and "W02 Project: SMART Goals" was removed from Week 2.</p>
+        </div>
+        <div id='term-empty-insights' class='term-empty-state' style='display: none;'>No courses with content changes match the current filter.</div>
             </div>
             <div id="logs-course" class="tab-content">
-                <div id='term-empty-logs' class='term-empty-state' style='display: block;'>No course updates have been selected for the Instructors View yet.</div>
+                
+        <div class='course-section accordion' data-course='FAML320/220' data-language='English' data-programs='Family and Human Services' data-has-changes='true'>
+            <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
+                <div class='course-context'><div class='course-title-row'><a class='course-live-link' href='https://byupw.instructure.com/courses/305' target='_blank' rel='noopener noreferrer' onclick='event.stopPropagation()' title='Open live course in Canvas'>FAML320/220 <span aria-hidden='true'>&#8599;</span></a></div></div>
+                <div class="course-header-meta"><span class='course-change-count'>2 changes</span><span class='impact-badge' style='background: #4caf5022; color: #4caf50; border: 1px solid #4caf50;'>Impact: Low</span><span class="icon">&#9660;</span></div>
+            </div>
+            <div class="accordion-content">
+                <p class='term-course-period'>Compared Course snapshots: <strong>Nov 2, 2026</strong> &rarr; <strong>Dec 28, 2026</strong></p>
+        
+            <div class="accordion" data-category="rubrics">
+                <div class="accordion-header cat-accordion-header" onclick="toggleAccordion(this)">
+                    <span>Rubrics (1 change)</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+                <div class="accordion-content">
+                    
+            
+    <div class="file-item" data-item-id="e1c1a68a20dde49a">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">Rubrics</span>
+                <span class='label label-grading-rule'>Grading Rule</span>
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Updated Sabbath rubric descriptions from &quot;principles&quot; to &quot;applications&quot; and updated the Week 5 Application rubric, changing its top rating title to &quot;Proficient&quot;.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -3571,5 +3571,5 @@</div><div class='diff-context'> &lt;points&gt;6.0&lt;/points&gt;</div><div class='diff-context'> &lt;criterion_id&gt;_5346&lt;/criterion_id&gt;</div><div class='diff-remove'>-&lt;long_description&gt;Provides a thorough and accurate description of more than two principles related to the Sabbath day.&lt;/long_description&gt;</div><div class='diff-add'>+&lt;long_description&gt;Provides a thorough and accurate description of more than two applications related to the Sabbath day.&lt;/long_description&gt;</div><div class='diff-context'> &lt;id&gt;blank&lt;/id&gt;</div><div class='diff-context'> &lt;/rating&gt;</div><div class='diff-chunk'>@@ -3578,5 +3578,5 @@</div><div class='diff-context'> &lt;points&gt;4.5&lt;/points&gt;</div><div class='diff-context'> &lt;criterion_id&gt;_5346&lt;/criterion_id&gt;</div><div class='diff-remove'>-&lt;long_description&gt;Provides an accurate description of two principles related to the Sabbath day.&lt;/long_description&gt;</div><div class='diff-add'>+&lt;long_description&gt;Provides an accurate description of two applications related to the Sabbath day.&lt;/long_description&gt;</div><div class='diff-context'> &lt;id&gt;_5583&lt;/id&gt;</div><div class='diff-context'> &lt;/rating&gt;</div><div class='diff-chunk'>@@ -4687,255 +4687,4 @@</div><div class='diff-context'> &lt;/criteria&gt;</div><div class='diff-context'> &lt;/rubric&gt;</div><div class='diff-remove'>-&lt;rubric identifier="g47a911497712c3af96dfb18704f2aa78"&gt;</div><div class='diff-remove'>-&lt;course_level&gt;false&lt;/course_level&gt;</div><div class='diff-remove'>-&lt;read_only&gt;true&lt;/read_only&gt;</div><div class='diff-remove'>-&lt;title&gt;W05 Application: Parenting DNA Examining my Parenting Beliefs&lt;/title&gt;</div><div class='diff-remove'>-&lt;reusable&gt;false&lt;/reusable&gt;</div><div class='diff-remove'>-&lt;public&gt;false&lt;/public&gt;</div><div class='diff-remove'>-&lt;points_possible&gt;125.0&lt;/points_possible&gt;</div><div class='diff-remove'>-&lt;hide_score_total&gt;false&lt;/hide_score_total&gt;</div><div class='diff-remove'>-&lt;free_form_criterion_comments&gt;false&lt;/free_form_criterion_comments&gt;</div><div class='diff-remove'>-&lt;rating_order&gt;descending&lt;/rating_order&gt;</div><div class='diff-remove'>-&lt;criteria&gt;</div><div class='diff-context'>... (diff truncated)</div></pre></div></div></div></div>
+            <div class="accordion" data-category="external_resources">
+                <div class="accordion-header cat-accordion-header" onclick="toggleAccordion(this)">
+                    <span>External Resources (1 change)</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+                <div class="accordion-content">
+                    
+            
+    <div class="file-item" data-item-id="2e811d0e45fd41ab">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-added">Added</span>
+                <span class="file-path">Instructor Dashboard</span>
+                <span class='label label-external-resource'>External Resource</span>
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Added the Instructor Dashboard external link to the unpublished Course Resources (Do NOT Publish) module.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-add'>+External Resource: Instructor Dashboard</div><div class='diff-add'>+URL: https://byupathwayworldwideprod.sharepoint.com/sites/BYUIFamilyandHumanServicesInstructors/SitePages/TrainingHome.aspx</div><div class='diff-add'>+Module: Course Resources (Do NOT Publish) (unpublished)</div></pre></div></div></div></div></div></div>
+        <div class='course-section accordion' data-course='FCS160' data-language='English' data-programs='General Education' data-has-changes='true'>
+            <div class="accordion-header course-accordion-header" onclick="toggleAccordion(this)">
+                <div class='course-context'><div class='course-title-row'><a class='course-live-link' href='https://byupw.instructure.com/courses/359' target='_blank' rel='noopener noreferrer' onclick='event.stopPropagation()' title='Open live course in Canvas'>FCS160 <span aria-hidden='true'>&#8599;</span></a></div></div>
+                <div class="course-header-meta"><span class='course-change-count'>10 changes</span><span class='impact-badge' style='background: #ffb74d22; color: #ffb74d; border: 1px solid #ffb74d;'>Impact: Medium</span><span class="icon">&#9660;</span></div>
+            </div>
+            <div class="accordion-content">
+                <p class='term-course-period'>Compared Course snapshots: <strong>Nov 2, 2026</strong> &rarr; <strong>Dec 28, 2026</strong></p>
+        
+            <div class="accordion" data-category="quizzes_banks">
+                <div class="accordion-header cat-accordion-header" onclick="toggleAccordion(this)">
+                    <span>Quizzes & Question Banks (9 changes)</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+                <div class="accordion-content">
+                    <div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-bottom: 1rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from Weeks 2 through 6 Leadership Reflection and Personal Council quizzes.</div>
+            
+    <div class="file-item" data-item-id="23fd8720562fb6e2">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W02 Quiz: Personal Council - Values and Resources</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W02 Quiz: Personal Council - Values and Resources.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="c65e94b451bdd4fe">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W05 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W05 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -15,5 +15,4 @@</div><div class='diff-context'> &lt;anonymous_submissions&gt;false&lt;/anonymous_submissions&gt;</div><div class='diff-context'> &lt;could_be_locked&gt;true&lt;/could_be_locked&gt;</div><div class='diff-remove'>-&lt;time_limit&gt;30&lt;/time_limit&gt;</div><div class='diff-context'> &lt;disable_timer_autosubmission&gt;false&lt;/disable_timer_autosubmission&gt;</div><div class='diff-context'> &lt;allowed_attempts&gt;2&lt;/allowed_attempts&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="3442e47d87dfe86a">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W05 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W05 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="2243ed835e08cdc5">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W03 Quiz: Personal Council - Decision Making and Time Use</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W03 Quiz: Personal Council - Decision Making and Time Use.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="a1c4b6d60456bfd2">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W03 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from W03 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -15,5 +15,4 @@</div><div class='diff-context'> &lt;anonymous_submissions&gt;false&lt;/anonymous_submissions&gt;</div><div class='diff-context'> &lt;could_be_locked&gt;true&lt;/could_be_locked&gt;</div><div class='diff-remove'>-&lt;time_limit&gt;30&lt;/time_limit&gt;</div><div class='diff-context'> &lt;disable_timer_autosubmission&gt;false&lt;/disable_timer_autosubmission&gt;</div><div class='diff-context'> &lt;allowed_attempts&gt;2&lt;/allowed_attempts&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="200e582bc065e693">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W03 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W03 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="47a1e9a32a12cea3">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W04 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W04 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="d92c8e7f00640c30">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W04 Quiz: Personal Council - Financial Goals</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W04 Quiz: Personal Council - Financial Goals.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div>
+    <div class="file-item" data-item-id="187d64e519854a66">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">W06 Quiz: Leadership Reflection</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Removed the 30-minute time limit from the W06 Quiz: Leadership Reflection.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -14,8 +14,4 @@</div><div class='diff-context'> &lt;fieldlabel&gt;qmd_scoretype&lt;/fieldlabel&gt;</div><div class='diff-context'> &lt;fieldentry&gt;Percentage&lt;/fieldentry&gt;</div><div class='diff-remove'>-&lt;/qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;qtimetadatafield&gt;</div><div class='diff-remove'>-&lt;fieldlabel&gt;qmd_timelimit&lt;/fieldlabel&gt;</div><div class='diff-remove'>-&lt;fieldentry&gt;30&lt;/fieldentry&gt;</div><div class='diff-context'> &lt;/qtimetadatafield&gt;</div><div class='diff-context'> &lt;qtimetadatafield&gt;</div></pre></div></div></div></div>
+            <div class="accordion" data-category="course_settings">
+                <div class="accordion-header cat-accordion-header" onclick="toggleAccordion(this)">
+                    <span>Course Settings (1 change)</span>
+                    <span class="icon">&#9660;</span>
+                </div>
+                <div class="accordion-content">
+                    
+            
+    <div class="file-item" data-item-id="db2b751c0a40bbc7">
+        <div class="file-header" onclick="toggleFile(this)" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem; background: rgba(255,255,255,0.02); border-radius: 4px;">
+            <div style="display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0;">
+                <span class="status status-modified">Modified</span>
+                <span class="file-path">Modules Layout</span>
+                
+                
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;">
+                
+                <span class="file-icon" style="color: var(--text-muted); font-size: 0.8rem;">&#9660;</span>
+            </div>
+        </div>
+    <div class='diff-views-container' style='display: none; padding-top: 1rem;'><div class='ai-summary' style='background: rgba(187, 134, 252, 0.1); border-left: 3px solid var(--accent); padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; border-radius: 4px;'><strong>AI Summary:</strong> Renamed &quot;W01 Activity: Personal Mission Statement&quot; to &quot;W01 Video: Personal Mission Statement&quot; and removed &quot;W02 Project: SMART Goals&quot; from Week 2.</div><pre class='diff-block'><div class='diff-meta'>--- Previous</div><div class='diff-meta'>+++ Current</div><div class='diff-chunk'>@@ -207,5 +207,5 @@</div><div class='diff-context'> &lt;ns0:content_type&gt;Assignment&lt;/ns0:content_type&gt;</div><div class='diff-context'> &lt;ns0:workflow_state&gt;active&lt;/ns0:workflow_state&gt;</div><div class='diff-remove'>-&lt;ns0:title&gt;W01 Activity: Personal Mission Statement&lt;/ns0:title&gt;</div><div class='diff-add'>+&lt;ns0:title&gt;W01 Video: Personal Mission Statement&lt;/ns0:title&gt;</div><div class='diff-context'> &lt;ns0:position&gt;4&lt;/ns0:position&gt;</div><div class='diff-context'> &lt;ns0:indent&gt;0&lt;/ns0:indent&gt;</div><div class='diff-chunk'>@@ -274,12 +274,4 @@</div><div class='diff-context'> &lt;ns0:link_settings_json&gt;null&lt;/ns0:link_settings_json&gt;</div><div class='diff-context'> &lt;/ns0:item&gt;</div><div class='diff-remove'>-&lt;ns0:item identifier="g258851973a9dbc603fa2ebf299d7ae97"&gt;</div><div class='diff-remove'>-&lt;ns0:content_type&gt;Assignment&lt;/ns0:content_type&gt;</div><div class='diff-remove'>-&lt;ns0:workflow_state&gt;active&lt;/ns0:workflow_state&gt;</div><div class='diff-remove'>-&lt;ns0:title&gt;W02 Project: SMART Goals&lt;/ns0:title&gt;</div><div class='diff-remove'>-&lt;ns0:position&gt;6&lt;/ns0:position&gt;</div><div class='diff-remove'>-&lt;ns0:indent&gt;0&lt;/ns0:indent&gt;</div><div class='diff-remove'>-&lt;ns0:link_settings_json&gt;null&lt;/ns0:link_settings_json&gt;</div><div class='diff-remove'>-&lt;/ns0:item&gt;</div><div class='diff-context'> &lt;ns0:item identifier="ge95bb6b6469c53ae5ae67855706eee12"&gt;</div><div class='diff-context'> &lt;ns0:content_type&gt;Quizzes::Quiz&lt;/ns0:content_type&gt;</div></pre></div></div></div></div></div></div><div id='term-empty-logs' class='term-empty-state' style='display: none;'>No courses match the current filter.</div>
             </div>
         </main>
     </div>
@@ -2858,8 +3021,8 @@ body.is-embedded .container {
             coursePlaceholder: 'Select Courses',
             sidebarTitle: 'Reports History',
             changesHeading: 'Course Changes',
-            emptyInsights: "No course updates have been selected for the Instructors View yet.",
-            emptyLogs: "No course updates have been selected for the Instructors View yet.",
+            emptyInsights: "No courses with content changes match the current filter.",
+            emptyLogs: "No courses match the current filter.",
             blockWord: 'Block',
             
         },
@@ -2877,8 +3040,8 @@ body.is-embedded .container {
             coursePlaceholder: 'Selecionar Cursos',
             sidebarTitle: 'Histórico de Relatórios',
             changesHeading: 'Alterações nos Cursos',
-            emptyInsights: "Nenhuma atualiza\u00e7\u00e3o de curso foi selecionada para a Vis\u00e3o dos Instrutores ainda.",
-            emptyLogs: "Nenhuma atualiza\u00e7\u00e3o de curso foi selecionada para a Vis\u00e3o dos Instrutores ainda.",
+            emptyInsights: "Nenhum curso com altera\u00e7\u00f5es corresponde ao filtro atual.",
+            emptyLogs: "Nenhum curso corresponde ao filtro atual.",
             blockWord: 'Bloco',
             
         }
