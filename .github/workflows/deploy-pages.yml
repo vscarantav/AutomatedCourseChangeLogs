@@ -35,12 +35,15 @@ jobs:
           for f in \
             reports/index.html \
             reports/parity.html \
+            reports/term-institutional.html \
+            reports/term-instructors.html \
             reports/report_*.html \
             reports/parity_report_*.html \
             reports/term_report_*.html \
             reports/weekly_reports_index.js \
             reports/parity_reports_index.js \
             reports/term_reports_index.js \
+            reports/term_instructors_index.js \
             reports/*.png \
             reports/*.jpg \
             reports/*.svg \

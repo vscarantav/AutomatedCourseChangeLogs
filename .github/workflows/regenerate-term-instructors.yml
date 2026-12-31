@@ -1,0 +1,137 @@
+name: Regenerate Term Instructors View
+
+on:
+  workflow_dispatch:
+    inputs:
+      report_key:
+        description: "Report key matching data/term_reports/<report_key>.json (e.g. term_report_2027_Term1)"
+        required: true
+        type: string
+      selected_ids_json:
+        description: "Optional JSON array of checked item IDs; when omitted, fetched from TERM_CURATION_API_URL"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "term-instructors-regen"
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Regenerate Instructors View & Gemini summaries
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TERM_CURATION_API_URL: ${{ secrets.TERM_CURATION_API_URL }}
+          TERM_CURATION_API_TOKEN: ${{ secrets.TERM_CURATION_API_TOKEN }}
+          REPORT_KEY: ${{ inputs.report_key }}
+          SELECTED_IDS_JSON: ${{ inputs.selected_ids_json }}
+        run: |
+          case "$REPORT_KEY" in
+            ""|*..*|*/*|*\\*)
+              echo "Invalid report_key: $REPORT_KEY" >&2
+              exit 1
+              ;;
+          esac
+          if [ -n "$SELECTED_IDS_JSON" ]; then
+            python scripts/regenerate_term_instructors.py \
+              --report-key "$REPORT_KEY" \
+              --selections-json "$SELECTED_IDS_JSON"
+          else
+            python scripts/regenerate_term_instructors.py \
+              --report-key "$REPORT_KEY"
+          fi
+
+      - name: Commit and push updated Instructors View
+        env:
+          REPORT_KEY: ${{ inputs.report_key }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add -- \
+            "reports/${REPORT_KEY}_instructors.html" \
+            "reports/term_instructors_index.js" \
+            "data/term_reports/${REPORT_KEY}.json"
+          if [ -f "reports/term-instructors.html" ]; then
+            git add -- "reports/term-instructors.html"
+          fi
+
+          if git diff --cached --quiet; then
+            echo "No changes to Instructors View files."
+          else
+            git commit -m "Update Instructors View Term report (${REPORT_KEY})"
+            git pull --rebase --autostash origin main
+            git push origin main
+          fi
+
+  deploy:
+    needs: regenerate
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout updated main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Assemble clean GitHub Pages site from reports/
+        run: |
+          mkdir -p _site
+          shopt -s nullglob
+          for f in \
+            reports/index.html \
+            reports/parity.html \
+            reports/term-institutional.html \
+            reports/term-instructors.html \
+            reports/report_*.html \
+            reports/parity_report_*.html \
+            reports/term_report_*.html \
+            reports/weekly_reports_index.js \
+            reports/parity_reports_index.js \
+            reports/term_reports_index.js \
+            reports/term_instructors_index.js \
+            reports/*.png \
+            reports/*.jpg \
+            reports/*.svg \
+            reports/*.ico; do
+            if [ -f "$f" ]; then
+              cp "$f" _site/
+            fi
+          done
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

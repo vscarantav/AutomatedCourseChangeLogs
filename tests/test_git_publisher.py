@@ -26,7 +26,12 @@ class GitPublisherTests(unittest.TestCase):
             self.assertTrue(is_publishable_path(tmp, "reports/parity_report_2026-12-28.html"))
             self.assertTrue(is_publishable_path(tmp, "reports/parity_reports_index.js"))
             self.assertTrue(is_publishable_path(tmp, "reports/term_report_2027_Term1.html"))
+            self.assertTrue(is_publishable_path(tmp, "reports/term_report_2027_Term1_instructors.html"))
+            self.assertTrue(is_publishable_path(tmp, "reports/term-institutional.html"))
+            self.assertTrue(is_publishable_path(tmp, "reports/term-instructors.html"))
             self.assertTrue(is_publishable_path(tmp, "reports/term_reports_index.js"))
+            self.assertTrue(is_publishable_path(tmp, "reports/term_instructors_index.js"))
+            self.assertTrue(is_publishable_path(tmp, "data/term_reports/term_report_2027_Term1.json"))
             self.assertTrue(is_publishable_path(tmp, "data/parity_state.json"))
             self.assertTrue(is_publishable_path(tmp, "data/parity_history/2026-12-28.json"))
 

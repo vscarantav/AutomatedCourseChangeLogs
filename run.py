@@ -76,6 +76,10 @@ if __name__ == '__main__':
                        help="Run the Term report only if today is in Week 1 of a scheduled block and not yet generated.")
     modes.add_argument("--seed-block", metavar="BLOCK",
                        help="Seed block_history/<BLOCK>/ (e.g. 2026_Term6) from existing weekly snapshots.")
+    modes.add_argument("--regenerate-term-instructors", metavar="REPORT_KEY",
+                       help="Regenerate the Instructors View Term report and summaries from selected items.")
+    parser.add_argument("--selections-file", metavar="PATH",
+                        help="Optional JSON file containing selected_ids for --regenerate-term-instructors.")
     parser.add_argument("--prev-block", metavar="BLOCK",
                         help="Previous block ID in block_history/ to compare against (e.g. 2026_Term6).")
     parser.add_argument("--sample", type=int, metavar="N",
@@ -128,6 +132,29 @@ if __name__ == '__main__':
             f"{len(result['seeded'])} copied, {len(result['already_present'])} already present, "
             f"{len(result['missing'])} missing."
         )
+        sys.exit(0)
+
+    if args.regenerate_term_instructors:
+        term_lock = acquire_process_lock(os.path.join(root_dir, "reports", ".term-run.lock"))
+        if term_lock is None:
+            print("Another Term report instance is currently running.")
+            sys.exit(0)
+        try:
+            from term_report import regenerate_term_instructors_report
+            regenerate_term_instructors_report(
+                root_dir,
+                args.regenerate_term_instructors,
+                selections_file=args.selections_file,
+                auto_publish=(False if args.no_push else True),
+            )
+        finally:
+            try:
+                import msvcrt
+                term_lock.seek(0)
+                msvcrt.locking(term_lock.fileno(), msvcrt.LK_UNLCK, 1)
+                term_lock.close()
+            except Exception:
+                pass
         sys.exit(0)
 
     if args.term_report:

@@ -24,7 +24,15 @@ from block_history import (
 )
 from differ import generate_diff_data
 from html_reporter import generate_term_html_report
-from term_report import is_term_report_due, run_term_report, term_report_path
+from term_report import (
+    is_term_report_due,
+    load_term_report_data,
+    regenerate_term_instructors_report,
+    run_term_report,
+    term_instructors_report_path,
+    term_report_key_from_path,
+    term_report_path,
+)
 from term_schedule import (
     BLOCK_SCHEDULE,
     active_block_for_week1,
@@ -861,6 +869,161 @@ class TestTermReportPipelineAndHtml(unittest.TestCase):
                 )
 
             self.assertEqual(langs_seen, ["English", "Portuguese"])
+
+    def test_institutional_and_instructors_split_and_regeneration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            catalog = {
+                "courses": [
+                    {
+                        "course_code": "BUS105",
+                        "language": "English",
+                        "programs": ["Applied Business Management"],
+                        "course_url": "https://byupw.instructure.com/courses/309",
+                    },
+                    {
+                        "course_code": "BUS105-PT",
+                        "language": "Portuguese",
+                        "programs": ["Applied Business Management"],
+                        "course_url": "https://byupw.instructure.com/courses/409",
+                    },
+                ]
+            }
+            (root / "data" / "courses.json").write_text(json.dumps(catalog), encoding="utf-8")
+
+            # BUS105 has 2 changed pages + 1 added page; BUS105-PT has 1 changed page
+            old_en = root / "all_course_history" / "BUS105" / "2026-11-02_extracted"
+            new_en = root / "all_course_history" / "BUS105" / "2027-01-04_extracted"
+            _write_snapshot(old_en, "<p>Old Lesson 1</p>")
+            (old_en / "wiki_content" / "lesson-2.html").write_text(
+                "<html><head><title>Lesson 2</title></head><body><p>Old Lesson 2</p></body></html>",
+                encoding="utf-8",
+            )
+            _write_snapshot(new_en, "<p>Updated Lesson 1 for instructors</p>")
+            (new_en / "wiki_content" / "lesson-2.html").write_text(
+                "<html><head><title>Lesson 2</title></head><body><p>Internal typo fix Lesson 2</p></body></html>",
+                encoding="utf-8",
+            )
+            (new_en / "wiki_content" / "lesson-3.html").write_text(
+                "<html><head><title>Lesson 3 New</title></head><body><p>Brand new page</p></body></html>",
+                encoding="utf-8",
+            )
+
+            old_pt = root / "all_course_history" / "BUS105-PT" / "2026-11-02_extracted"
+            new_pt = root / "all_course_history" / "BUS105-PT" / "2027-01-04_extracted"
+            _write_snapshot(old_pt, "<p>Texto antigo</p>")
+            _write_snapshot(new_pt, "<p>Texto atualizado apenas interno</p>")
+
+            seed_block_from_weekly_history(tmp, "2026_Term6", "2026-11-02")
+
+            def fake_file_summary(_content, _diff, fname, summary_language="English"):
+                if fname == "lesson-1.html":
+                    return "Updated Lesson 1 grading rubric."
+                if fname == "lesson-2.html":
+                    return "Minor internal edit in Lesson 2."
+                return "Atualização interna."
+
+            due = active_block_for_week1(datetime.date(2027, 1, 5))
+            with patch("ai_summarizer.summarize_change", side_effect=fake_file_summary), \
+                 patch("ai_summarizer.summarize_category_changes", return_value="Full institutional page updates."), \
+                 patch("ai_summarizer.summarize_course_changes", return_value={"summary": "Full institutional course summary.", "impact": "High"}):
+                inst_path = run_term_report(
+                    tmp,
+                    block=due,
+                    fetch_missing_masters=False,
+                    day=datetime.date(2027, 1, 5),
+                    auto_publish=False,
+                )
+
+            instr_path = term_instructors_report_path(inst_path)
+            report_key = term_report_key_from_path(inst_path)
+
+            self.assertTrue(os.path.isfile(inst_path))
+            self.assertTrue(os.path.isfile(instr_path))
+            self.assertTrue((root / "reports" / "term_reports_index.js").is_file())
+            self.assertTrue((root / "reports" / "term_instructors_index.js").is_file())
+            self.assertTrue((root / "data" / "term_reports" / f"{report_key}.json").is_file())
+
+            # 1) Institutional View checks
+            inst_html_before = Path(inst_path).read_text(encoding="utf-8")
+            self.assertIn("Institutional View", inst_html_before)
+            self.assertIn("Show to instructors", inst_html_before)
+            self.assertIn("Regenerate Summaries", inst_html_before)
+            self.assertIn('id="term-regenerate-btn"', inst_html_before)
+            self.assertIn("term_report_2027_Term1_instructors.html", inst_html_before)
+            self.assertIn('src="term_reports_index.js"', inst_html_before)
+            self.assertIn("Full institutional course summary.", inst_html_before)
+            # Checkboxes default to unchecked
+            self.assertNotIn('class="term-instructor-checkbox" checked', inst_html_before)
+            self.assertIn('<span id="term-selected-count" class="term-regen-count">0</span>', inst_html_before)
+
+            # 2) Initial Instructors View is empty (opt-in) and completely isolated
+            instr_html_initial = Path(instr_path).read_text(encoding="utf-8")
+            self.assertIn("Instructors View", instr_html_initial)
+            self.assertIn("No course updates have been selected for the Instructors View yet.", instr_html_initial)
+            self.assertIn('src="term_instructors_index.js"', instr_html_initial)
+            self.assertNotIn("Show to instructors", instr_html_initial)
+            self.assertNotIn("Regenerate Summaries", instr_html_initial)
+            self.assertNotIn('src="term_reports_index.js"', instr_html_initial)
+            self.assertNotIn("term_report_2027_Term1.html", instr_html_initial)
+            self.assertNotIn("Lesson 1", instr_html_initial)
+            self.assertNotIn("BUS105", instr_html_initial)
+
+            # 3) Select ONLY Lesson 1 (modified) and Lesson 3 New (added, no AI summary) in BUS105
+            stored = load_term_report_data(tmp, report_key)
+            bus_course = next(c for c in stored["courses_data"] if c["course_name"] == "BUS105")
+            page_items = bus_course["categories"]["pages"]
+            selected_ids = [
+                it["item_id"]
+                for it in page_items
+                if it["file_title"] in {"Lesson 1", "Lesson 3 New"}
+            ]
+            self.assertEqual(len(selected_ids), 2)
+
+            captured_course_inputs = []
+
+            def fake_regen_course(summaries, summary_language="English", timeframe="term"):
+                captured_course_inputs.append((list(summaries), summary_language, timeframe))
+                return {
+                    "summary": "Regenerated instructor summary: Lesson 1 rubric updated and Lesson 3 added.",
+                    "impact": "Medium",
+                }
+
+            with patch("ai_summarizer.summarize_category_changes", return_value="Selected page updates for instructors."), \
+                 patch("ai_summarizer.summarize_course_changes", side_effect=fake_regen_course):
+                rebuilt_path = regenerate_term_instructors_report(
+                    tmp,
+                    report_key,
+                    selected_ids=selected_ids,
+                    use_ai=True,
+                    auto_publish=False,
+                )
+
+            self.assertEqual(rebuilt_path, instr_path)
+            # Only the 2 selected items (including fallback summary for Added item) went to Gemini!
+            self.assertEqual(len(captured_course_inputs), 1)
+            sent_summaries, sent_lang, sent_tf = captured_course_inputs[0]
+            self.assertEqual(sent_lang, "English")
+            self.assertEqual(sent_tf, "term")
+            self.assertIn("Updated Lesson 1 grading rubric.", sent_summaries)
+            self.assertTrue(any("Lesson 3 New" in s for s in sent_summaries))
+            self.assertFalse(any("Lesson 2" in s for s in sent_summaries))
+
+            # Instructors View now contains ONLY BUS105 + Lesson 1 + Lesson 3 New + regenerated summary
+            instr_html_after = Path(instr_path).read_text(encoding="utf-8")
+            self.assertIn("BUS105", instr_html_after)
+            self.assertIn("Lesson 1", instr_html_after)
+            self.assertIn("Lesson 3 New", instr_html_after)
+            self.assertIn("Regenerated instructor summary: Lesson 1 rubric updated and Lesson 3 added.", instr_html_after)
+            self.assertNotIn("Lesson 2", instr_html_after)
+            self.assertNotIn("BUS105-PT", instr_html_after)
+            self.assertNotIn("Full institutional course summary.", instr_html_after)
+            self.assertNotIn("Show to instructors", instr_html_after)
+            self.assertNotIn("Regenerate Summaries", instr_html_after)
+
+            # Institutional View remains completely unchanged (keeps full institutional summary!)
+            self.assertEqual(Path(inst_path).read_text(encoding="utf-8"), inst_html_before)
 
 
 if __name__ == "__main__":
